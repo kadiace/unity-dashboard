@@ -1,0 +1,6 @@
+node_modules/
+dist/
+coverage/
+.react-doctor-report.json
+*.local
+*.log
