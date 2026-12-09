@@ -13,6 +13,7 @@ import type {
   Build,
   DashboardCard,
   DashboardLayout,
+  LogRecord,
   ProjectId,
   Session,
   SessionId,
@@ -24,9 +25,22 @@ import {
   findNextSpot,
   resolveLayout,
 } from "../dashboard/gridEngine"
+import { createMockTelemetryDataset, MOCK_VERSION_TAG } from "../dashboard/mockTelemetry"
 import { WIDGET_CATALOG } from "../dashboard/widgets"
 
-const LOCAL_LAYOUT_KEY = "vm-dashboard-layout-v1"
+const LOCAL_LAYOUT_KEY = "vm-dashboard-layout-v5"
+
+function mergeMissingDefaultCards(saved: readonly DashboardCard[]): DashboardCard[] {
+  const filtered = saved
+    .filter((c) => c.kind !== "chart-puzzle-boxplots" && c.kind !== "chart-funnel-boxplot")
+    .map((c) => (c.kind === "chart-room-heatmap" && c.h < 6 ? { ...c, h: 6 } : c))
+  const existingKinds = new Set(filtered.map((c) => c.kind))
+  const missing = DEFAULT_DASHBOARD_LAYOUT.cards.filter((c) => !existingKinds.has(c.kind))
+  if (missing.length === 0 && filtered.length === saved.length && filtered.every((c, i) => c === saved[i])) {
+    return [...filtered]
+  }
+  return resolveLayout([...filtered, ...missing])
+}
 
 export interface LogDashboardViewProps {
   projectId: ProjectId
@@ -58,7 +72,13 @@ export function LogDashboardView({
       try {
         const remote = await collectorApi.getDashboardLayout(projectId)
         if (active && remote && remote.cards.length > 0) {
-          setCards(remote.cards)
+          const merged = mergeMissingDefaultCards(remote.cards)
+          setCards(merged)
+          try {
+            window.localStorage.setItem(LOCAL_LAYOUT_KEY, JSON.stringify({ version: 1, cards: merged }))
+          } catch {
+            // Ignore quota errors
+          }
           return
         }
       } catch {
@@ -69,7 +89,7 @@ export function LogDashboardView({
         if (raw) {
           const parsed = JSON.parse(raw) as DashboardLayout
           if (active && Array.isArray(parsed.cards) && parsed.cards.length > 0) {
-            setCards(parsed.cards)
+            setCards(mergeMissingDefaultCards(parsed.cards))
           }
         }
       } catch {
@@ -101,9 +121,13 @@ export function LogDashboardView({
     }, 350)
   }
 
-  // Distinct build versions from both builds & sessions
+  const mockDataset = useMemo(() => createMockTelemetryDataset(projectId), [projectId])
+  const isMockMode = selectedVersion === MOCK_VERSION_TAG
+  const [fetchedLogs, setFetchedLogs] = useState<readonly LogRecord[]>([])
+
+  // Distinct build versions from both builds & sessions (+ v0.0.0 mock preview)
   const availableVersions = useMemo(() => {
-    const set = new Set<string>()
+    const set = new Set<string>([MOCK_VERSION_TAG])
     for (const build of builds) set.add(build.version)
     for (const session of sessions) {
       for (const v of session.versions) set.add(v)
@@ -113,19 +137,20 @@ export function LogDashboardView({
 
   // Build IDs matching the selected version (for sessions without `versions` populated)
   const versionBuildIds = useMemo(() => {
-    if (!selectedVersion) return null
+    if (!selectedVersion || isMockMode) return null
     return new Set(builds.filter((b) => b.version === selectedVersion).map((b) => b.build_id))
-  }, [builds, selectedVersion])
+  }, [builds, selectedVersion, isMockMode])
 
   // Sessions filtered by selected build version
   const versionSessions = useMemo(() => {
+    if (isMockMode) return mockDataset.sessions
     if (!selectedVersion) return sessions
     return sessions.filter((s) => {
       if (s.versions.includes(selectedVersion)) return true
       if (versionBuildIds && s.build_ids.some((id) => versionBuildIds.has(id))) return true
       return false
     })
-  }, [sessions, selectedVersion, versionBuildIds])
+  }, [sessions, selectedVersion, versionBuildIds, isMockMode, mockDataset.sessions])
 
   const excludedSet = useMemo(() => new Set(excludedIds), [excludedIds])
 
@@ -133,6 +158,44 @@ export function LogDashboardView({
     () => versionSessions.filter((s) => !excludedSet.has(s.session_id)),
     [versionSessions, excludedSet],
   )
+
+  // Load real telemetry logs for included sessions when not in v0.0.0 mock preview
+  useEffect(() => {
+    if (isMockMode) {
+      setFetchedLogs([])
+      return
+    }
+    if (includedSessions.length === 0) {
+      setFetchedLogs([])
+      return
+    }
+    let active = true
+    async function loadLogs() {
+      const targetSessions = includedSessions.slice(0, 20)
+      const pages = await Promise.all(
+        targetSessions.map((session) =>
+          collectorApi
+            .listLogs({ projectId, sessionId: session.session_id, limit: 500 })
+            .then((page) => page.logs)
+            .catch(() => [] as LogRecord[]),
+        ),
+      )
+      if (active) {
+        setFetchedLogs(pages.flat())
+      }
+    }
+    void loadLogs()
+    return () => {
+      active = false
+    }
+  }, [projectId, includedSessions, isMockMode])
+
+  const activeLogs = useMemo(() => {
+    if (isMockMode) {
+      return mockDataset.logs.filter((log) => !excludedSet.has(log.session_id))
+    }
+    return fetchedLogs
+  }, [isMockMode, mockDataset.logs, excludedSet, fetchedLogs])
 
   function toggleExcludeSession(id: SessionId) {
     setExcludedIds((prev) => (prev.includes(id) ? prev.filter((item) => item !== id) : [...prev, id]))
@@ -182,7 +245,7 @@ export function LogDashboardView({
               <option value="">All versions ({sessions.length} sessions)</option>
               {availableVersions.map((version) => (
                 <option key={version} value={version}>
-                  {version}
+                  {version === MOCK_VERSION_TAG ? `${version} (Mock Preview)` : version}
                 </option>
               ))}
             </select>
@@ -354,6 +417,7 @@ export function LogDashboardView({
           projectId,
           selectedVersion,
           sessions: includedSessions,
+          logs: activeLogs,
           excludedCount: versionSessions.length - includedSessions.length,
           onExcludeSession: toggleExcludeSession,
         }}

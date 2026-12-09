@@ -88,6 +88,16 @@ export const AutoBuildStatusSchema = z.object({
 
 export const WidgetKindSchema = z.enum([
   "kpi-summary",
+  "chart-funnel",
+  "chart-funnel-boxplot",
+  "chart-puzzle-matrix",
+  "chart-puzzle-boxplots",
+  "chart-puzzle-clear-time",
+  "chart-puzzle-moves",
+  "chart-puzzle-undos",
+  "chart-puzzle-restarts",
+  "chart-room-heatmap",
+  "chart-navigation-flow",
   "chart-slot-errors",
   "chart-slot-events",
   "chart-slot-timeline",

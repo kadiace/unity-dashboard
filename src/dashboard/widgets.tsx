@@ -2,20 +2,49 @@ import {
   ChartBar,
   ChartLine,
   ChartPieSlice,
+  ChartScatter,
+  Crosshair,
   DownloadSimple,
   EyeSlash,
+  FunnelSimple,
   ListBullets,
+  MapTrifold,
   Pulse,
   SquaresFour,
 } from "@phosphor-icons/react"
 import type { ReactNode } from "react"
 import { buildSessionExportUrl } from "../api/client"
-import type { DashboardCard, ProjectId, Session, SessionId, WidgetKind } from "../api/schemas"
+import type {
+  DashboardCard,
+  LogRecord,
+  ProjectId,
+  Session,
+  SessionId,
+  WidgetKind,
+} from "../api/schemas"
+import {
+  FunnelBoxPlotChart,
+  FunnelChart,
+  NavigationFlowChart,
+  PuzzleBoxPlotsChart,
+  PuzzleMatrixChart,
+  PuzzleSingleBoxPlotChart,
+  RoomHeatmapChart,
+} from "./AnalyticsCharts"
+import {
+  computeFunnelBoxPlots,
+  computeFunnelMetrics,
+  computeNavigationFlow,
+  computePuzzleBoxPlots,
+  computePuzzleMatrix,
+  computeRoomHeatmaps,
+} from "./analytics"
 
 export interface WidgetContext {
   projectId: ProjectId
   selectedVersion: string
   sessions: readonly Session[]
+  logs: readonly LogRecord[]
   excludedCount: number
   onExcludeSession: (sessionId: SessionId) => void
 }
@@ -35,6 +64,62 @@ export const WIDGET_CATALOG: readonly WidgetCatalogEntry[] = [
     description: "Active sessions, logs, and error rate KPIs",
     defaultW: 12,
     defaultH: 2,
+  },
+  {
+    kind: "chart-funnel",
+    label: "Funnel & Drop-off",
+    description: "Progression checkpoints and session clear time",
+    defaultW: 6,
+    defaultH: 4,
+  },
+  {
+    kind: "chart-puzzle-matrix",
+    label: "Puzzle Difficulty Matrix",
+    description: "Clear time vs moves/restarts & abandon rate scatter",
+    defaultW: 6,
+    defaultH: 4,
+  },
+  {
+    kind: "chart-puzzle-clear-time",
+    label: "Puzzle Clear Time (Box Plot)",
+    description: "Per-puzzle clear time distribution box plot",
+    defaultW: 6,
+    defaultH: 4,
+  },
+  {
+    kind: "chart-puzzle-moves",
+    label: "Puzzle Moves (Box Plot)",
+    description: "Per-puzzle total moves distribution box plot",
+    defaultW: 6,
+    defaultH: 4,
+  },
+  {
+    kind: "chart-puzzle-undos",
+    label: "Puzzle Undos (Box Plot)",
+    description: "Per-puzzle undo count distribution box plot",
+    defaultW: 6,
+    defaultH: 4,
+  },
+  {
+    kind: "chart-puzzle-restarts",
+    label: "Puzzle Restarts (Box Plot)",
+    description: "Per-puzzle restart count distribution box plot",
+    defaultW: 6,
+    defaultH: 4,
+  },
+  {
+    kind: "chart-room-heatmap",
+    label: "Room Affordance Heatmap",
+    description: "Room click heatmap & mouse paths with room switcher",
+    defaultW: 7,
+    defaultH: 6,
+  },
+  {
+    kind: "chart-navigation-flow",
+    label: "Navigation & Map Flow",
+    description: "Scene transitions, map floor/guide & locked door clicks",
+    defaultW: 5,
+    defaultH: 5,
   },
   {
     kind: "chart-slot-errors",
@@ -77,6 +162,22 @@ export function renderWidgetIcon(kind: WidgetKind): ReactNode {
   switch (kind) {
     case "kpi-summary":
       return <Pulse size={15} />
+    case "chart-funnel":
+      return <FunnelSimple size={15} />
+    case "chart-funnel-boxplot":
+      return <ChartBar size={15} />
+    case "chart-puzzle-matrix":
+      return <ChartScatter size={15} />
+    case "chart-puzzle-boxplots":
+    case "chart-puzzle-clear-time":
+    case "chart-puzzle-moves":
+    case "chart-puzzle-undos":
+    case "chart-puzzle-restarts":
+      return <ChartBar size={15} />
+    case "chart-room-heatmap":
+      return <Crosshair size={15} />
+    case "chart-navigation-flow":
+      return <MapTrifold size={15} />
     case "chart-slot-errors":
       return <ChartLine size={15} />
     case "chart-slot-events":
@@ -124,6 +225,46 @@ export function renderWidgetBody(card: DashboardCard, ctx: WidgetContext): React
         </div>
       </div>
     )
+  }
+
+  if (card.kind === "chart-funnel") {
+    return <FunnelChart metrics={computeFunnelMetrics(ctx.logs, ctx.sessions)} />
+  }
+
+  if (card.kind === "chart-funnel-boxplot") {
+    return <FunnelBoxPlotChart items={computeFunnelBoxPlots(ctx.logs)} />
+  }
+
+  if (card.kind === "chart-puzzle-matrix") {
+    return <PuzzleMatrixChart points={computePuzzleMatrix(ctx.logs)} />
+  }
+
+  if (card.kind === "chart-puzzle-boxplots") {
+    return <PuzzleBoxPlotsChart items={computePuzzleBoxPlots(ctx.logs)} />
+  }
+
+  if (card.kind === "chart-puzzle-clear-time") {
+    return <PuzzleSingleBoxPlotChart items={computePuzzleBoxPlots(ctx.logs)} metric="clearSec" />
+  }
+
+  if (card.kind === "chart-puzzle-moves") {
+    return <PuzzleSingleBoxPlotChart items={computePuzzleBoxPlots(ctx.logs)} metric="moves" />
+  }
+
+  if (card.kind === "chart-puzzle-undos") {
+    return <PuzzleSingleBoxPlotChart items={computePuzzleBoxPlots(ctx.logs)} metric="undos" />
+  }
+
+  if (card.kind === "chart-puzzle-restarts") {
+    return <PuzzleSingleBoxPlotChart items={computePuzzleBoxPlots(ctx.logs)} metric="restarts" />
+  }
+
+  if (card.kind === "chart-room-heatmap") {
+    return <RoomHeatmapChart rooms={computeRoomHeatmaps(ctx.logs)} />
+  }
+
+  if (card.kind === "chart-navigation-flow") {
+    return <NavigationFlowChart metrics={computeNavigationFlow(ctx.logs)} />
   }
 
   if (card.kind === "session-list") {

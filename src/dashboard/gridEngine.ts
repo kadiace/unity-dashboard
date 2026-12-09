@@ -8,10 +8,15 @@ export const DEFAULT_DASHBOARD_LAYOUT: DashboardLayout = {
   version: 1,
   cards: [
     { id: "kpi-summary", kind: "kpi-summary", title: "Overview Metrics", x: 0, y: 0, w: 12, h: 2 },
-    { id: "chart-errors", kind: "chart-slot-errors", title: "Error Trend", x: 0, y: 2, w: 6, h: 4 },
-    { id: "chart-events", kind: "chart-slot-events", title: "Event Distribution", x: 6, y: 2, w: 6, h: 4 },
-    { id: "chart-timeline", kind: "chart-slot-timeline", title: "Session Timeline", x: 0, y: 6, w: 7, h: 4 },
-    { id: "sessions-list", kind: "session-list", title: "Included Sessions", x: 7, y: 6, w: 5, h: 4 },
+    { id: "chart-funnel", kind: "chart-funnel", title: "Funnel & Drop-off", x: 0, y: 2, w: 6, h: 4 },
+    { id: "chart-puzzle-matrix", kind: "chart-puzzle-matrix", title: "Puzzle Difficulty Matrix", x: 6, y: 2, w: 6, h: 4 },
+    { id: "chart-puzzle-clear-time", kind: "chart-puzzle-clear-time", title: "Puzzle Clear Time (Box Plot)", x: 0, y: 6, w: 6, h: 4 },
+    { id: "chart-puzzle-moves", kind: "chart-puzzle-moves", title: "Puzzle Moves (Box Plot)", x: 6, y: 6, w: 6, h: 4 },
+    { id: "chart-puzzle-undos", kind: "chart-puzzle-undos", title: "Puzzle Undos (Box Plot)", x: 0, y: 10, w: 6, h: 4 },
+    { id: "chart-puzzle-restarts", kind: "chart-puzzle-restarts", title: "Puzzle Restarts (Box Plot)", x: 6, y: 10, w: 6, h: 4 },
+    { id: "chart-room-heatmap", kind: "chart-room-heatmap", title: "Room Affordance Heatmap", x: 0, y: 14, w: 7, h: 6 },
+    { id: "chart-navigation-flow", kind: "chart-navigation-flow", title: "Navigation & Map Flow", x: 7, y: 14, w: 5, h: 5 },
+    { id: "sessions-list", kind: "session-list", title: "Included Sessions", x: 0, y: 20, w: 12, h: 3 },
   ],
 }
 

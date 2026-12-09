@@ -41,7 +41,11 @@ export class CollectorContractError extends Error {
 const http = ky.create({
   prefix: API_BASE,
   timeout: 15_000,
-  retry: { limit: 1, methods: ["get"] },
+  retry: {
+    limit: 2,
+    methods: ["get"],
+    statusCodes: [408, 429, 500, 502, 503, 504],
+  },
 })
 
 async function requestJson<T>(
@@ -73,7 +77,10 @@ async function requestJson<T>(
     }
     if (error instanceof HTTPError) {
       let code = "http_error"
-      let message = `Request failed (${error.response.status}).`
+      let message =
+        error.response.status === 502 || error.response.status === 503
+          ? `Collector is restarting or unreachable (${error.response.status}). Retrying automatically…`
+          : `Request failed (${error.response.status}).`
       try {
         const body: unknown = await error.response.clone().json()
         const parsed = CollectorErrorBodySchema.safeParse(body)
