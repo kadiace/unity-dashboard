@@ -78,6 +78,20 @@ export function App() {
   }, [revision])
 
   useEffect(() => {
+    const iconHref = tab === "logs" ? "/favicon-dashboard.svg" : "/favicon-builds.svg"
+    let link = document.querySelector<HTMLLinkElement>('link[rel="icon"]')
+    if (!link) {
+      link = document.createElement("link")
+      link.rel = "icon"
+      link.type = "image/svg+xml"
+      document.head.appendChild(link)
+    }
+    link.href = iconHref
+    document.title =
+      tab === "logs" ? "Log Dashboard — Vanishing Mansion" : "Builds — Vanishing Mansion"
+  }, [tab])
+
+  useEffect(() => {
     const targetPath = tab === "logs" ? "/dashboard" : "/builds"
     if (window.location.pathname === "/") {
       window.history.replaceState(null, "", targetPath)
