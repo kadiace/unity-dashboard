@@ -1,116 +1,146 @@
 import { z } from "zod"
 
-const IdentifierSchema = z.string().regex(/^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/)
-const UtcTimestampSchema = z
+export const TARGET_PROJECT_ID = "vanishing-mansion-epic-jungle"
+
+const IdentifierSchema = z
   .string()
-  .regex(/(?:Z|\+00:00)$/)
-  .refine((value) => !Number.isNaN(Date.parse(value)), "Expected a valid UTC timestamp")
-const Sha256Schema = z.string().regex(/^[a-f0-9]{64}$/)
+  .regex(/^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/, "Invalid collector identifier")
+
+const IsoUtcSchema = z.string().datetime({ offset: true })
 
 export const ProjectIdSchema = IdentifierSchema.brand<"ProjectId">()
 export const BuildIdSchema = IdentifierSchema.brand<"BuildId">()
 export const SessionIdSchema = IdentifierSchema.brand<"SessionId">()
-export const ClientIdSchema = IdentifierSchema.brand<"ClientId">()
-export const VersionSchema = z.string().trim().min(1).max(256)
-export const GitCommitShaSchema = z.string().trim().min(1).max(128)
-
-const ProjectReferenceSchema = z.union([
-  ProjectIdSchema,
-  z.object({ project_id: ProjectIdSchema }).readonly(),
-])
-const ProjectCollectionSchema = z.array(ProjectReferenceSchema).readonly()
-
-export const ProjectsResponseSchema = z
-  .union([ProjectCollectionSchema, z.object({ projects: ProjectCollectionSchema }).readonly()])
-  .transform((response): readonly ProjectId[] => {
-    const projects = "projects" in response ? response.projects : response
-    return Object.freeze(
-      projects.map((project) => (typeof project === "string" ? project : project.project_id)),
-    )
-  })
-
-export const BuildSchema = z
-  .object({
-    project_id: ProjectIdSchema,
-    version: VersionSchema,
-    build_id: BuildIdSchema,
-    git_commit_sha: GitCommitShaSchema,
-    file_name: z.string().min(1).max(255),
-    size_bytes: z.number().int().nonnegative().safe(),
-    sha256: Sha256Schema,
-    uploaded_utc: UtcTimestampSchema,
-  })
-  .readonly()
-
-export const BuildsResponseSchema = z.object({ builds: z.array(BuildSchema).readonly() }).readonly()
-
-export const UploadBuildResponseSchema = z
-  .object({
-    build: BuildSchema,
-    duplicate: z.boolean(),
-  })
-  .readonly()
-
-export const SessionSchema = z
-  .object({
-    session_id: SessionIdSchema,
-    project_id: ProjectIdSchema,
-    build_ids: z.array(BuildIdSchema).readonly(),
-    client_ids: z.array(ClientIdSchema).readonly(),
-    first_timestamp_utc: UtcTimestampSchema,
-    last_timestamp_utc: UtcTimestampSchema,
-    log_count: z.number().int().nonnegative().safe(),
-    error_count: z.number().int().nonnegative().safe(),
-  })
-  .readonly()
-
-export const SessionsResponseSchema = z
-  .object({ sessions: z.array(SessionSchema).readonly() })
-  .readonly()
-
-export const LogRecordSchema = z
-  .object({
-    schema_version: z.literal(1),
-    timestamp_utc: UtcTimestampSchema,
-    project_id: ProjectIdSchema,
-    version: VersionSchema,
-    build_id: BuildIdSchema,
-    client_id: ClientIdSchema,
-    session_id: SessionIdSchema,
-    seq: z.number().int().nonnegative().safe(),
-    kind: z.string().trim().min(1).max(128),
-    level: z.string().trim().min(1).max(128),
-    category: z.string().trim().min(1).max(256),
-    scene: z.string().nullable(),
-    event_name: z.string().nullable().optional(),
-    message: z.string(),
-    stack_trace: z.string().nullable().optional(),
-    data_json: z.unknown().optional(),
-  })
-  .readonly()
-
-export const LogsResponseSchema = z
-  .object({
-    logs: z.array(LogRecordSchema).readonly(),
-    total: z.number().int().nonnegative().safe(),
-    offset: z.number().int().nonnegative().safe(),
-    limit: z.number().int().positive().safe(),
-  })
-  .readonly()
-
-export const ApiErrorResponseSchema = z
-  .object({
-    error: z.string().min(1),
-    message: z.string().min(1),
-  })
-  .readonly()
 
 export type ProjectId = z.infer<typeof ProjectIdSchema>
 export type BuildId = z.infer<typeof BuildIdSchema>
 export type SessionId = z.infer<typeof SessionIdSchema>
+
+export const TARGET_PROJECT = ProjectIdSchema.parse(TARGET_PROJECT_ID)
+
+export const BuildSchema = z.object({
+  project_id: ProjectIdSchema,
+  version: z.string().min(1),
+  build_id: BuildIdSchema,
+  git_commit_sha: z.string().min(1),
+  file_name: z.string().min(1),
+  size_bytes: z.number().int().nonnegative(),
+  sha256: z.string().min(1),
+  uploaded_utc: IsoUtcSchema,
+})
+
+export const SessionSchema = z.object({
+  session_id: SessionIdSchema,
+  project_id: ProjectIdSchema,
+  build_ids: z.array(BuildIdSchema),
+  versions: z.array(z.string()).default([]),
+  client_ids: z.array(z.string()),
+  first_timestamp_utc: IsoUtcSchema,
+  last_timestamp_utc: IsoUtcSchema,
+  log_count: z.number().int().nonnegative(),
+  error_count: z.number().int().nonnegative(),
+})
+
+export const LogRecordSchema = z.object({
+  schema_version: z.literal(1),
+  timestamp_utc: IsoUtcSchema,
+  project_id: ProjectIdSchema,
+  version: z.string().min(1),
+  build_id: BuildIdSchema,
+  client_id: z.string().min(1),
+  session_id: SessionIdSchema,
+  seq: z.number().int().nonnegative(),
+  kind: z.string().min(1),
+  level: z.string().min(1),
+  category: z.string().min(1),
+  scene: z.string().nullable().optional(),
+  message: z.string(),
+  event_name: z.string().nullable().optional(),
+  stack_trace: z.string().nullable().optional(),
+  data_json: z.unknown().optional(),
+})
+
+export const AutoBuildRunSchema = z.object({
+  tag: z.string(),
+  commit_sha: z.string(),
+  status: z.string(),
+  started_utc: IsoUtcSchema,
+  finished_utc: IsoUtcSchema.nullable().optional(),
+  build_id: z.string().nullable().optional(),
+  error: z.string().nullable().optional(),
+})
+
+export const AutoBuildStatusSchema = z.object({
+  enabled: z.boolean(),
+  state: z.enum(["idle", "checking", "building", "error"]),
+  project_id: z.string(),
+  repo_path: z.string(),
+  branch: z.string(),
+  tag_prefix: z.string(),
+  poll_interval_seconds: z.number().int(),
+  last_checked_utc: IsoUtcSchema.nullable().optional(),
+  latest_remote_tag: z.string().nullable().optional(),
+  latest_remote_commit: z.string().nullable().optional(),
+  active_step: z.string().nullable().optional(),
+  last_error: z.string().nullable().optional(),
+  recent_runs: z.array(AutoBuildRunSchema).default([]),
+})
+
+export const WidgetKindSchema = z.enum([
+  "kpi-summary",
+  "chart-slot-errors",
+  "chart-slot-events",
+  "chart-slot-timeline",
+  "session-list",
+  "chart-slot-custom",
+])
+
+export const DashboardCardSchema = z.object({
+  id: z.string().min(1),
+  kind: WidgetKindSchema,
+  title: z.string().min(1),
+  x: z.number().int().min(0).max(11),
+  y: z.number().int().min(0),
+  w: z.number().int().min(2).max(12),
+  h: z.number().int().min(2).max(12),
+})
+
+export const DashboardLayoutSchema = z.object({
+  version: z.literal(1),
+  cards: z.array(DashboardCardSchema),
+})
+
+export const BuildsResponseSchema = z.object({
+  builds: z.array(BuildSchema),
+})
+
+export const SessionsResponseSchema = z.object({
+  sessions: z.array(SessionSchema),
+})
+
+export const LogsResponseSchema = z.object({
+  logs: z.array(LogRecordSchema),
+  total: z.number().int().nonnegative(),
+  offset: z.number().int().nonnegative(),
+  limit: z.number().int().positive(),
+})
+
+export const DashboardLayoutResponseSchema = z.object({
+  project_id: z.string(),
+  layout: DashboardLayoutSchema.nullable(),
+})
+
+export const CollectorErrorBodySchema = z.object({
+  error: z.string(),
+  message: z.string(),
+})
+
 export type Build = z.infer<typeof BuildSchema>
 export type Session = z.infer<typeof SessionSchema>
 export type LogRecord = z.infer<typeof LogRecordSchema>
-export type LogsResponse = z.infer<typeof LogsResponseSchema>
-export type UploadBuildResponse = z.infer<typeof UploadBuildResponseSchema>
-export type ApiErrorResponse = z.infer<typeof ApiErrorResponseSchema>
+export type AutoBuildRun = z.infer<typeof AutoBuildRunSchema>
+export type AutoBuildStatus = z.infer<typeof AutoBuildStatusSchema>
+export type WidgetKind = z.infer<typeof WidgetKindSchema>
+export type DashboardCard = z.infer<typeof DashboardCardSchema>
+export type DashboardLayout = z.infer<typeof DashboardLayoutSchema>
+export type LogsPage = z.infer<typeof LogsResponseSchema>

@@ -9,7 +9,8 @@ function localApiGate(): Plugin {
         return
       }
       const host = request.headers.host
-      const allowedHost = host === "127.0.0.1:5000" || host === "localhost:5000"
+      const allowedHost =
+        host === "127.0.0.1:5000" || host === "localhost:5000" || host === "172.21.10.15:5000"
       const origin = request.headers.origin
       const sameOrigin = !origin || (allowedHost && origin === `http://${host}`)
       const site = request.headers["sec-fetch-site"]
@@ -51,7 +52,7 @@ function collectorProxy(): ProxyOptions {
 export default defineConfig({
   plugins: [localApiGate(), react()],
   server: {
-    host: "127.0.0.1",
+    host: "0.0.0.0",
     port: 5000,
     strictPort: true,
     proxy: {
@@ -59,7 +60,7 @@ export default defineConfig({
     },
   },
   preview: {
-    host: "127.0.0.1",
+    host: "0.0.0.0",
     port: 5000,
     strictPort: true,
     proxy: {

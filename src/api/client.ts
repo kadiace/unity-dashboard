@@ -1,205 +1,170 @@
-import ky, { HTTPError, type KyInstance } from "ky"
-import { ZodError, type ZodType } from "zod"
+import ky, { HTTPError, TimeoutError } from "ky"
+import type { ZodType } from "zod"
 import {
-  ApiErrorResponseSchema,
+  type AutoBuildStatus,
+  AutoBuildStatusSchema,
   type Build,
   type BuildId,
-  BuildSchema,
   BuildsResponseSchema,
-  type LogsResponse,
+  CollectorErrorBodySchema,
+  type DashboardLayout,
+  DashboardLayoutResponseSchema,
+  type LogsPage,
   LogsResponseSchema,
   type ProjectId,
-  ProjectsResponseSchema,
   type Session,
   type SessionId,
   SessionsResponseSchema,
-  type UploadBuildResponse,
-  UploadBuildResponseSchema,
 } from "./schemas"
 
-export type UploadBuildInput = {
-  readonly projectId: ProjectId
-  readonly version: string
-  readonly buildId: BuildId
-  readonly gitCommitSha: string
-  readonly file: File
-}
-
-export type LogsQuery = {
-  readonly projectId: ProjectId
-  readonly sessionId: SessionId
-  readonly buildId?: BuildId | undefined
-  readonly offset: number
-  readonly limit: number
-  readonly level?: string
-  readonly search?: string
-  readonly category?: string
-  readonly eventName?: string
-  readonly fromUtc?: string | undefined
-  readonly toUtc?: string | undefined
-}
-
-export type SessionScope = {
-  readonly projectId: ProjectId
-  readonly sessionId: SessionId
-  readonly buildId?: BuildId | undefined
-}
-
-export interface CollectorApi {
-  listProjects(): Promise<readonly ProjectId[]>
-  listBuilds(projectId?: ProjectId): Promise<readonly Build[]>
-  getBuild(projectId: ProjectId, buildId: BuildId): Promise<Build>
-  uploadBuild(input: UploadBuildInput): Promise<UploadBuildResponse>
-  listSessions(projectId: ProjectId, buildId?: BuildId): Promise<readonly Session[]>
-  listLogs(query: LogsQuery): Promise<LogsResponse>
-}
+const API_BASE = "/api/v1"
 
 export class CollectorApiError extends Error {
-  readonly name = "CollectorApiError"
+  readonly status: number
+  readonly code: string
 
-  constructor(
-    readonly status: number | undefined,
-    readonly code: string,
-    message: string,
-    options?: ErrorOptions,
-  ) {
-    super(message, options)
+  constructor(status: number, code: string, message: string) {
+    super(message)
+    this.name = "CollectorApiError"
+    this.status = status
+    this.code = code
   }
 }
 
 export class CollectorContractError extends Error {
-  readonly name = "CollectorContractError"
-
-  constructor(options: ErrorOptions) {
-    super("The collector returned data in an unexpected format.", options)
+  constructor(path: string, detail: string) {
+    super(`Unexpected response from ${path}: ${detail}`)
+    this.name = "CollectorContractError"
   }
 }
 
-const defaultHttp = ky.create({
-  prefix: "/api/v1/",
+const http = ky.create({
+  prefix: API_BASE,
   timeout: 15_000,
-  retry: {
-    limit: 1,
-    methods: ["get"],
-  },
+  retry: { limit: 1, methods: ["get"] },
 })
 
-async function readErrorPayload(response: Response) {
-  if (!response.headers.get("content-type")?.includes("application/json")) return undefined
-
+async function requestJson<T>(
+  path: string,
+  schema: ZodType<T>,
+  options?: {
+    method?: "get" | "post" | "put"
+    searchParams?: Record<string, string | number>
+    json?: unknown
+  },
+): Promise<T> {
   try {
-    const payload: unknown = await response.clone().json()
-    const result = ApiErrorResponseSchema.safeParse(payload)
-    return result.success ? result.data : undefined
-  } catch (error) {
-    if (error instanceof SyntaxError) return undefined
-    throw error
-  }
-}
-
-async function requestJson<Output>(request: Promise<Response>, schema: ZodType<Output>) {
-  try {
-    const response = await request
+    const response = await http(path, {
+      method: options?.method ?? "get",
+      searchParams: options?.searchParams,
+      json: options?.json,
+      retry: options?.method && options.method !== "get" ? 0 : undefined,
+    })
     const payload: unknown = await response.json()
-    return schema.parse(payload)
+    const parsed = schema.safeParse(payload)
+    if (!parsed.success) {
+      throw new CollectorContractError(path, parsed.error.issues[0]?.message ?? "schema mismatch")
+    }
+    return parsed.data
   } catch (error) {
+    if (error instanceof CollectorContractError) throw error
+    if (error instanceof TimeoutError) {
+      throw new CollectorApiError(0, "timeout", "Collector request timed out.")
+    }
     if (error instanceof HTTPError) {
-      const payload = await readErrorPayload(error.response)
-      throw new CollectorApiError(
-        error.response.status,
-        payload?.error ?? "http_error",
-        payload?.message ?? `Collector request failed with HTTP ${error.response.status}.`,
-        { cause: error },
-      )
+      let code = "http_error"
+      let message = `Request failed (${error.response.status}).`
+      try {
+        const body: unknown = await error.response.clone().json()
+        const parsed = CollectorErrorBodySchema.safeParse(body)
+        if (parsed.success) {
+          code = parsed.data.error
+          message = parsed.data.message
+        }
+      } catch {
+        // Non-JSON error body
+      }
+      throw new CollectorApiError(error.response.status, code, message)
     }
-    if (error instanceof ZodError) {
-      throw new CollectorContractError({ cause: error })
-    }
-    if (error instanceof Error) {
-      throw new CollectorApiError(
-        undefined,
-        "request_failed",
-        "The collector could not be reached through the local dashboard proxy.",
-        { cause: error },
-      )
-    }
-    throw error
+    throw new CollectorApiError(
+      0,
+      "network_error",
+      "Could not reach unity-collector. Make sure it is running on localhost:8080.",
+    )
   }
 }
 
-function sessionSearchParams(projectId: ProjectId, buildId?: BuildId) {
-  const searchParams = new URLSearchParams({ project_id: projectId })
-  if (buildId !== undefined) searchParams.set("build_id", buildId)
-  return searchParams
+export function buildDownloadUrl(projectId: ProjectId, buildId: BuildId): string {
+  const params = new URLSearchParams({ project_id: projectId })
+  return `${API_BASE}/builds/${encodeURIComponent(buildId)}/download?${params.toString()}`
 }
 
-export function createCollectorApi(http: KyInstance = defaultHttp): CollectorApi {
-  return {
-    async listProjects() {
-      return requestJson(http.get("projects"), ProjectsResponseSchema)
-    },
-    async listBuilds(projectId) {
-      const request =
-        projectId === undefined
-          ? http.get("builds")
-          : http.get("builds", { searchParams: { project_id: projectId } })
-      return (await requestJson(request, BuildsResponseSchema)).builds
-    },
-    async getBuild(projectId, buildId) {
-      return requestJson(
-        http.get(`builds/${encodeURIComponent(buildId)}`, {
-          searchParams: { project_id: projectId },
-        }),
-        BuildSchema,
-      )
-    },
-    async uploadBuild(input) {
-      const body = new FormData()
-      body.set("project_id", input.projectId)
-      body.set("version", input.version)
-      body.set("build_id", input.buildId)
-      body.set("git_commit_sha", input.gitCommitSha)
-      body.set("file", input.file, input.file.name)
-      return requestJson(http.post("builds", { body, retry: 0 }), UploadBuildResponseSchema)
-    },
-    async listSessions(projectId, buildId) {
-      return (
-        await requestJson(
-          http.get("sessions", { searchParams: sessionSearchParams(projectId, buildId) }),
-          SessionsResponseSchema,
-        )
-      ).sessions
-    },
-    async listLogs(query) {
-      const searchParams = sessionSearchParams(query.projectId, query.buildId)
-      searchParams.set("offset", String(query.offset))
-      searchParams.set("limit", String(query.limit))
-      if (query.level) searchParams.set("level", query.level)
-      if (query.search) searchParams.set("search", query.search)
-      if (query.category) searchParams.set("category", query.category)
-      if (query.eventName) searchParams.set("event_name", query.eventName)
-      if (query.fromUtc) searchParams.set("from_utc", query.fromUtc)
-      if (query.toUtc) searchParams.set("to_utc", query.toUtc)
-      return requestJson(
-        http.get(`sessions/${encodeURIComponent(query.sessionId)}/logs`, { searchParams }),
-        LogsResponseSchema,
-      )
-    },
+export function buildSessionExportUrl(projectId: ProjectId, sessionId: SessionId): string {
+  const params = new URLSearchParams({ project_id: projectId })
+  return `${API_BASE}/sessions/${encodeURIComponent(sessionId)}/export?${params.toString()}`
+}
+
+export const collectorApi = {
+  async listBuilds(projectId: ProjectId): Promise<readonly Build[]> {
+    const data = await requestJson("builds", BuildsResponseSchema, {
+      searchParams: { project_id: projectId },
+    })
+    return data.builds
+  },
+
+  async listSessions(projectId: ProjectId, buildId?: BuildId): Promise<readonly Session[]> {
+    const searchParams: Record<string, string> = { project_id: projectId }
+    if (buildId) searchParams["build_id"] = buildId
+    const data = await requestJson("sessions", SessionsResponseSchema, { searchParams })
+    return data.sessions
+  },
+
+  async listLogs(params: {
+    projectId: ProjectId
+    sessionId: SessionId
+    offset?: number
+    limit?: number
+  }): Promise<LogsPage> {
+    return requestJson(`sessions/${encodeURIComponent(params.sessionId)}/logs`, LogsResponseSchema, {
+      searchParams: {
+        project_id: params.projectId,
+        offset: params.offset ?? 0,
+        limit: params.limit ?? 50,
+      },
+    })
+  },
+
+  async getAutoBuildStatus(): Promise<AutoBuildStatus> {
+    return requestJson("autobuild/status", AutoBuildStatusSchema)
+  },
+
+  async triggerAutoBuildSync(force = false): Promise<void> {
+    await http.post("autobuild/sync", {
+      searchParams: force ? { force: "true" } : undefined,
+      retry: 0,
+    })
+  },
+
+  async getDashboardLayout(projectId: ProjectId): Promise<DashboardLayout | null> {
+    const data = await requestJson("dashboard/layout", DashboardLayoutResponseSchema, {
+      searchParams: { project_id: projectId },
+    })
+    return data.layout
+  },
+
+  async saveDashboardLayout(projectId: ProjectId, layout: DashboardLayout): Promise<void> {
+    await http.put("dashboard/layout", {
+      searchParams: { project_id: projectId },
+      json: layout,
+      retry: 0,
+    })
+  },
+}
+
+export function getErrorMessage(error: unknown): string {
+  if (error instanceof CollectorApiError || error instanceof CollectorContractError) {
+    return error.message
   }
+  if (error instanceof Error) return error.message
+  return "Unexpected error."
 }
-
-export function buildDownloadUrl(projectId: ProjectId, buildId: BuildId) {
-  const searchParams = new URLSearchParams({ project_id: projectId })
-  return `/api/v1/builds/${encodeURIComponent(buildId)}/download?${searchParams}`
-}
-
-export function buildSessionExportUrl(scope: SessionScope) {
-  const searchParams = sessionSearchParams(scope.projectId, scope.buildId)
-  return `/api/v1/sessions/${encodeURIComponent(scope.sessionId)}/export?${searchParams}`
-}
-
-export function getErrorMessage(error: unknown) {
-  return error instanceof Error ? error.message : "An unexpected error occurred."
-}
-
-export const collectorApi = createCollectorApi()

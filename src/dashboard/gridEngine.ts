@@ -1,0 +1,104 @@
+import type { DashboardCard, DashboardLayout } from "../api/schemas"
+
+export const GRID_COLS = 12
+export const ROW_HEIGHT = 76
+export const GRID_GAP = 16
+
+export const DEFAULT_DASHBOARD_LAYOUT: DashboardLayout = {
+  version: 1,
+  cards: [
+    { id: "kpi-summary", kind: "kpi-summary", title: "Overview Metrics", x: 0, y: 0, w: 12, h: 2 },
+    { id: "chart-errors", kind: "chart-slot-errors", title: "Error Trend", x: 0, y: 2, w: 6, h: 4 },
+    { id: "chart-events", kind: "chart-slot-events", title: "Event Distribution", x: 6, y: 2, w: 6, h: 4 },
+    { id: "chart-timeline", kind: "chart-slot-timeline", title: "Session Timeline", x: 0, y: 6, w: 7, h: 4 },
+    { id: "sessions-list", kind: "session-list", title: "Included Sessions", x: 7, y: 6, w: 5, h: 4 },
+  ],
+}
+
+export function overlaps(a: DashboardCard, b: DashboardCard): boolean {
+  if (a.id === b.id) return false
+  return a.x < b.x + b.w && a.x + a.w > b.x && a.y < b.y + b.h && a.y + a.h > b.y
+}
+
+export function clampCard(card: DashboardCard): DashboardCard {
+  const w = Math.max(2, Math.min(GRID_COLS, Math.round(card.w)))
+  const h = Math.max(2, Math.min(10, Math.round(card.h)))
+  const x = Math.max(0, Math.min(GRID_COLS - w, Math.round(card.x)))
+  const y = Math.max(0, Math.round(card.y))
+  return { ...card, x, y, w, h }
+}
+
+/**
+ * Resolves overlaps by pushing colliding cards downward (smartphone home-screen widget behavior)
+ * and compacts vertical whitespace gently.
+ */
+export function resolveLayout(cards: readonly DashboardCard[], pinnedId?: string): DashboardCard[] {
+  const next = cards.map((c) => clampCard(c))
+  const sorted = [...next].sort((a, b) => {
+    if (a.id === pinnedId) return -1
+    if (b.id === pinnedId) return 1
+    return a.y - b.y || a.x - b.x
+  })
+
+  const placed: DashboardCard[] = []
+  for (const item of sorted) {
+    let current = { ...item }
+    // Push down until no overlap with already-placed cards
+    let guard = 0
+    while (guard < 200) {
+      const blocker = placed.find((other) => overlaps(current, other))
+      if (!blocker) break
+      current = { ...current, y: blocker.y + blocker.h }
+      guard++
+    }
+    placed.push(current)
+  }
+
+  // Compact non-pinned cards upward where space allows
+  const compacted: DashboardCard[] = []
+  const byY = [...placed].sort((a, b) => a.y - b.y || a.x - b.x)
+  for (const item of byY) {
+    let current = { ...item }
+    if (current.id !== pinnedId) {
+      while (current.y > 0) {
+        const candidate = { ...current, y: current.y - 1 }
+        const hits = compacted.some((other) => overlaps(candidate, other))
+        if (hits) break
+        current = candidate
+      }
+    }
+    compacted.push(current)
+  }
+
+  return compacted
+}
+
+export function getCanvasRows(cards: readonly DashboardCard[]): number {
+  let maxRow = 6
+  for (const card of cards) {
+    const bottom = card.y + card.h
+    if (bottom > maxRow) maxRow = bottom
+  }
+  return maxRow
+}
+
+export function findNextSpot(cards: readonly DashboardCard[], w: number, h: number): { x: number; y: number } {
+  const maxRow = getCanvasRows(cards) + 4
+  for (let y = 0; y <= maxRow; y++) {
+    for (let x = 0; x <= GRID_COLS - w; x++) {
+      const probe: DashboardCard = {
+        id: "__probe__",
+        kind: "chart-slot-custom",
+        title: "",
+        x,
+        y,
+        w,
+        h,
+      }
+      if (!cards.some((other) => overlaps(probe, other))) {
+        return { x, y }
+      }
+    }
+  }
+  return { x: 0, y: getCanvasRows(cards) }
+}
