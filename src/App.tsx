@@ -27,9 +27,14 @@ function resolveInitialTheme(): Theme {
   return window.matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light"
 }
 
+function resolveInitialTab(): Tab {
+  const path = window.location.pathname.toLowerCase()
+  return path === "/dashboard" || path.startsWith("/dashboard/") ? "logs" : "builds"
+}
+
 export function App() {
   const [theme, setTheme] = useState<Theme>(resolveInitialTheme)
-  const [tab, setTab] = useState<Tab>("builds")
+  const [tab, setTab] = useState<Tab>(resolveInitialTab)
   const [selectedVersion, setSelectedVersion] = useState("")
   const [revision, setRevision] = useState(0)
 
@@ -72,9 +77,29 @@ export function App() {
     }
   }, [revision])
 
+  useEffect(() => {
+    const targetPath = tab === "logs" ? "/dashboard" : "/builds"
+    if (window.location.pathname === "/") {
+      window.history.replaceState(null, "", targetPath)
+    }
+    const handlePopState = () => {
+      setTab(resolveInitialTab())
+    }
+    window.addEventListener("popstate", handlePopState)
+    return () => window.removeEventListener("popstate", handlePopState)
+  }, [])
+
+  function navigateTab(nextTab: Tab) {
+    setTab(nextTab)
+    const targetPath = nextTab === "logs" ? "/dashboard" : "/builds"
+    if (window.location.pathname !== targetPath) {
+      window.history.pushState(null, "", targetPath)
+    }
+  }
+
   function handleOpenLogsForVersion(version: string) {
     setSelectedVersion(version)
-    setTab("logs")
+    navigateTab("logs")
   }
 
   return (
@@ -96,7 +121,7 @@ export function App() {
               type="button"
               className="nav-tab"
               aria-current={tab === "builds" ? "page" : undefined}
-              onClick={() => setTab("builds")}
+              onClick={() => navigateTab("builds")}
             >
               <Package size={15} />
               Builds
@@ -105,7 +130,7 @@ export function App() {
               type="button"
               className="nav-tab"
               aria-current={tab === "logs" ? "page" : undefined}
-              onClick={() => setTab("logs")}
+              onClick={() => navigateTab("logs")}
             >
               <ChartBar size={15} />
               Log Dashboard

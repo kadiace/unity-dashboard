@@ -14,8 +14,8 @@ import { type WidgetContext, renderWidgetBody, renderWidgetIcon } from "./widget
 interface ActiveDrag {
   mode: "move" | "resize"
   cardId: string
-  startClientX: number
-  startClientY: number
+  startPageX: number
+  startPageY: number
   origin: DashboardCard
   previewPixel: { x: number; y: number; w: number; h: number }
   snapped: DashboardCard
@@ -77,8 +77,8 @@ export function GridCanvas({
     const initialDrag: ActiveDrag = {
       mode,
       cardId: card.id,
-      startClientX: event.clientX,
-      startClientY: event.clientY,
+      startPageX: event.pageX,
+      startPageY: event.pageY,
       origin: card,
       previewPixel: originPx,
       snapped: card,
@@ -86,8 +86,8 @@ export function GridCanvas({
     setDrag(initialDrag)
 
     function handleMove(moveEvent: PointerEvent) {
-      const dx = moveEvent.clientX - initialDrag.startClientX
-      const dy = moveEvent.clientY - initialDrag.startClientY
+      const dx = moveEvent.pageX - initialDrag.startPageX
+      const dy = moveEvent.pageY - initialDrag.startPageY
       const colStep = colWidth + GRID_GAP
       const rowStep = ROW_HEIGHT + GRID_GAP
 
@@ -122,9 +122,10 @@ export function GridCanvas({
     function handleUp(upEvent: PointerEvent) {
       window.removeEventListener("pointermove", handleMove)
       window.removeEventListener("pointerup", handleUp)
+      window.removeEventListener("pointercancel", handleUp)
 
-      const dx = upEvent.clientX - initialDrag.startClientX
-      const dy = upEvent.clientY - initialDrag.startClientY
+      const dx = upEvent.pageX - initialDrag.startPageX
+      const dy = upEvent.pageY - initialDrag.startPageY
       const colStep = colWidth + GRID_GAP
       const rowStep = ROW_HEIGHT + GRID_GAP
 
@@ -148,6 +149,7 @@ export function GridCanvas({
 
     window.addEventListener("pointermove", handleMove)
     window.addEventListener("pointerup", handleUp)
+    window.addEventListener("pointercancel", handleUp)
   }
 
   const displayCards = drag

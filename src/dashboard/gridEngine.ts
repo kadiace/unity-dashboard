@@ -27,7 +27,7 @@ export function overlaps(a: DashboardCard, b: DashboardCard): boolean {
 
 export function clampCard(card: DashboardCard): DashboardCard {
   const w = Math.max(2, Math.min(GRID_COLS, Math.round(card.w)))
-  const h = Math.max(2, Math.min(10, Math.round(card.h)))
+  const h = Math.max(2, Math.min(12, Math.round(card.h)))
   const x = Math.max(0, Math.min(GRID_COLS - w, Math.round(card.x)))
   const y = Math.max(0, Math.round(card.y))
   return { ...card, x, y, w, h }
