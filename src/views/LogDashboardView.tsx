@@ -1,6 +1,7 @@
 import {
   ArrowCounterClockwise,
   Check,
+  DownloadSimple,
   EyeSlash,
   Funnel,
   PencilSimple,
@@ -227,6 +228,21 @@ export function LogDashboardView({
     persistCards([...DEFAULT_DASHBOARD_LAYOUT.cards])
   }
 
+  function handleDownloadRawData() {
+    if (activeLogs.length === 0) return
+    const ndjson = `${activeLogs.map((log) => JSON.stringify(log)).join("\n")}\n`
+    const blob = new Blob([ndjson], { type: "application/x-ndjson;charset=utf-8" })
+    const url = URL.createObjectURL(blob)
+    const link = document.createElement("a")
+    const versionPart = selectedVersion || "all"
+    link.href = url
+    link.download = `${projectId}-${versionPart}-raw.ndjson`
+    document.body.appendChild(link)
+    link.click()
+    link.remove()
+    URL.revokeObjectURL(url)
+  }
+
   return (
     <div>
       <section className="filter-bar" aria-label="Log Dashboard Filters">
@@ -319,6 +335,17 @@ export function LogDashboardView({
                 </div>
               ) : null}
             </div>
+
+            <button
+              type="button"
+              className="btn"
+              onClick={handleDownloadRawData}
+              disabled={activeLogs.length === 0}
+              title={`Download ${activeLogs.length} raw log records as NDJSON`}
+            >
+              <DownloadSimple size={15} />
+              Raw Data ({activeLogs.length})
+            </button>
           </div>
 
           <div className="filter-group">

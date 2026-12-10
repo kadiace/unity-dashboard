@@ -32,10 +32,24 @@ function resolveInitialTab(): Tab {
   return path === "/dashboard" || path.startsWith("/dashboard/") ? "logs" : "builds"
 }
 
+function resolveInitialVersion(): string {
+  return new URLSearchParams(window.location.search).get("version") ?? ""
+}
+
+function buildUrl(nextTab: Tab, nextVersion: string): string {
+  const targetPath = nextTab === "logs" ? "/dashboard" : "/builds"
+  if (nextTab === "logs" && nextVersion) {
+    const params = new URLSearchParams()
+    params.set("version", nextVersion)
+    return `${targetPath}?${params.toString()}`
+  }
+  return targetPath
+}
+
 export function App() {
   const [theme, setTheme] = useState<Theme>(resolveInitialTheme)
   const [tab, setTab] = useState<Tab>(resolveInitialTab)
-  const [selectedVersion, setSelectedVersion] = useState("")
+  const [selectedVersion, setSelectedVersion] = useState(resolveInitialVersion)
   const [revision, setRevision] = useState(0)
 
   const [builds, setBuilds] = useState<readonly Build[]>([])
@@ -88,16 +102,17 @@ export function App() {
     }
     link.href = iconHref
     document.title =
-      tab === "logs" ? "Log Dashboard — Vanishing Mansion" : "Builds — Vanishing Mansion"
+      tab === "logs" ? "Log Dashboard — They Took Nothing" : "Builds — They Took Nothing"
   }, [tab])
 
   useEffect(() => {
-    const targetPath = tab === "logs" ? "/dashboard" : "/builds"
+    const targetUrl = buildUrl(tab, selectedVersion)
     if (window.location.pathname === "/") {
-      window.history.replaceState(null, "", targetPath)
+      window.history.replaceState(null, "", targetUrl)
     }
     const handlePopState = () => {
       setTab(resolveInitialTab())
+      setSelectedVersion(resolveInitialVersion())
     }
     window.addEventListener("popstate", handlePopState)
     return () => window.removeEventListener("popstate", handlePopState)
@@ -105,15 +120,27 @@ export function App() {
 
   function navigateTab(nextTab: Tab) {
     setTab(nextTab)
-    const targetPath = nextTab === "logs" ? "/dashboard" : "/builds"
-    if (window.location.pathname !== targetPath) {
-      window.history.pushState(null, "", targetPath)
+    const targetUrl = buildUrl(nextTab, selectedVersion)
+    if (`${window.location.pathname}${window.location.search}` !== targetUrl) {
+      window.history.pushState(null, "", targetUrl)
+    }
+  }
+
+  function handleSelectVersion(version: string) {
+    setSelectedVersion(version)
+    const targetUrl = buildUrl(tab, version)
+    if (`${window.location.pathname}${window.location.search}` !== targetUrl) {
+      window.history.replaceState(null, "", targetUrl)
     }
   }
 
   function handleOpenLogsForVersion(version: string) {
     setSelectedVersion(version)
-    navigateTab("logs")
+    setTab("logs")
+    const targetUrl = buildUrl("logs", version)
+    if (`${window.location.pathname}${window.location.search}` !== targetUrl) {
+      window.history.pushState(null, "", targetUrl)
+    }
   }
 
   return (
@@ -125,7 +152,7 @@ export function App() {
               <Cube size={18} weight="bold" />
             </div>
             <div className="brand-meta">
-              <span className="brand-title">Vanishing Mansion</span>
+              <span className="brand-title">They Took Nothing</span>
               <span className="brand-sub mono">{TARGET_PROJECT}</span>
             </div>
           </div>
@@ -190,7 +217,7 @@ export function App() {
             builds={builds}
             sessions={sessions}
             selectedVersion={selectedVersion}
-            onSelectVersion={setSelectedVersion}
+            onSelectVersion={handleSelectVersion}
           />
         )}
       </main>

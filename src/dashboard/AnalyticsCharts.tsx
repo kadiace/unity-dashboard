@@ -1,5 +1,7 @@
 import {
   ArrowRight,
+  ArrowsIn,
+  ArrowsOut,
   CaretLeft,
   CaretRight,
   Lock,
@@ -163,13 +165,24 @@ export function PuzzleMatrixChart({ points }: { points: readonly PuzzleMatrixPoi
     )
   }
 
-  const efforts = points.map((p) => p.avgMoves + p.avgRestarts * 4)
-  const maxSec = Math.max(120, ...points.map((p) => Math.max(p.avgClearSec, p.clearSecQ3))) * 1.18
-  const maxEffort = Math.max(20, ...efforts) * 1.25
+  const movesValues = points.map((p) => p.avgMoves)
+  const secCandidates = points.flatMap((p) => [p.avgClearSec, p.clearSecQ1, p.clearSecQ3].filter((v) => v > 0))
+  const rawMinSec = secCandidates.length > 0 ? Math.min(...secCandidates) : 0
+  const rawMaxSec = secCandidates.length > 0 ? Math.max(...secCandidates) : 10
+  const secSpan = Math.max(rawMaxSec - rawMinSec, rawMaxSec * 0.2, 10)
+  const minSec = Math.max(0, Math.floor(rawMinSec - secSpan * 0.12))
+  const maxSec = Math.max(minSec + 1, Math.ceil(rawMaxSec + secSpan * 0.15))
+
+  const rawMinMoves = movesValues.length > 0 ? Math.min(...movesValues) : 0
+  const rawMaxMoves = movesValues.length > 0 ? Math.max(...movesValues) : 4
+  const movesSpan = Math.max(rawMaxMoves - rawMinMoves, rawMaxMoves * 0.2, 4)
+  const minMoves = Math.max(0, Math.floor(rawMinMoves - movesSpan * 0.12))
+  const maxMoves = Math.max(minMoves + 1, Math.ceil(rawMaxMoves + movesSpan * 0.15))
+
   const medianSec = computeMedian(points.map((p) => p.avgClearSec))
-  const medianEffort = computeMedian(efforts)
+  const medianMoves = computeMedian(movesValues)
   const regression = computeLinearRegression(
-    points.map((p, idx) => ({ x: p.avgClearSec, y: efforts[idx] ?? 0 })),
+    points.map((p, idx) => ({ x: p.avgClearSec, y: movesValues[idx] ?? 0 })),
   )
   const activePoint = points.find((p) => p.puzzleId === selectedId) ?? points[0]
 
@@ -181,24 +194,26 @@ export function PuzzleMatrixChart({ points }: { points: readonly PuzzleMatrixPoi
   const padB = 34
   const plotW = width - padL - padR
   const plotH = height - padT - padB
-  const toX = (sec: number) => padL + Math.min(1, Math.max(0, sec / maxSec)) * plotW
-  const toY = (eff: number) => padT + plotH - Math.min(1, Math.max(0, eff / maxEffort)) * plotH
+  const toX = (sec: number) =>
+    padL + Math.min(1, Math.max(0, (sec - minSec) / Math.max(1, maxSec - minSec))) * plotW
+  const toY = (moves: number) =>
+    padT + plotH - Math.min(1, Math.max(0, (moves - minMoves) / Math.max(1, maxMoves - minMoves))) * plotH
 
   const midX = toX(medianSec)
-  const midY = toY(medianEffort)
+  const midY = toY(medianMoves)
 
   let trendLine: { x1: number; y1: number; x2: number; y2: number } | null = null
   if (regression) {
-    const x1Val = 0
-    const y1Val = Math.max(0, Math.min(maxEffort, regression.intercept))
+    const x1Val = minSec
+    const y1Val = Math.max(minMoves, Math.min(maxMoves, regression.slope * x1Val + regression.intercept))
     const x2Val = maxSec
-    const y2Val = Math.max(0, Math.min(maxEffort, regression.slope * x2Val + regression.intercept))
+    const y2Val = Math.max(minMoves, Math.min(maxMoves, regression.slope * x2Val + regression.intercept))
     trendLine = { x1: toX(x1Val), y1: toY(y1Val), x2: toX(x2Val), y2: toY(y2Val) }
   }
 
-  const activeEffort = activePoint ? activePoint.avgMoves + activePoint.avgRestarts * 4 : 0
-  const xTicks = [0, Math.round(maxSec / 2), Math.round(maxSec)]
-  const yTicks = [0, Math.round(maxEffort / 2), Math.round(maxEffort)]
+  const activeMoves = activePoint ? activePoint.avgMoves : 0
+  const xTicks = [minSec, Math.round((minSec + maxSec) / 2), maxSec]
+  const yTicks = [minMoves, Math.round((minMoves + maxMoves) / 2), maxMoves]
 
   return (
     <div className="analytics-stack">
@@ -276,7 +291,7 @@ export function PuzzleMatrixChart({ points }: { points: readonly PuzzleMatrixPoi
           transform={`rotate(-90 13 ${padT + plotH / 2})`}
           className="matrix-axis-label"
         >
-          Moves + Restarts × 4 →
+          Avg Moves →
         </text>
 
         {/* Selected puzzle IQR horizontal error bar */}
@@ -284,25 +299,25 @@ export function PuzzleMatrixChart({ points }: { points: readonly PuzzleMatrixPoi
           <g className="matrix-iqr-bar">
             <line
               x1={toX(activePoint.clearSecQ1)}
-              y1={toY(activeEffort)}
+              y1={toY(activeMoves)}
               x2={toX(activePoint.clearSecQ3)}
-              y2={toY(activeEffort)}
+              y2={toY(activeMoves)}
               stroke="#334155"
               strokeWidth={1.5}
             />
             <line
               x1={toX(activePoint.clearSecQ1)}
-              y1={toY(activeEffort) - 4}
+              y1={toY(activeMoves) - 4}
               x2={toX(activePoint.clearSecQ1)}
-              y2={toY(activeEffort) + 4}
+              y2={toY(activeMoves) + 4}
               stroke="#334155"
               strokeWidth={1.5}
             />
             <line
               x1={toX(activePoint.clearSecQ3)}
-              y1={toY(activeEffort) - 4}
+              y1={toY(activeMoves) - 4}
               x2={toX(activePoint.clearSecQ3)}
-              y2={toY(activeEffort) + 4}
+              y2={toY(activeMoves) + 4}
               stroke="#334155"
               strokeWidth={1.5}
             />
@@ -310,9 +325,8 @@ export function PuzzleMatrixChart({ points }: { points: readonly PuzzleMatrixPoi
         ) : null}
 
         {points.map((point) => {
-          const effort = point.avgMoves + point.avgRestarts * 4
           const cx = toX(point.avgClearSec)
-          const cy = toY(effort)
+          const cy = toY(point.avgMoves)
           const r = 6 + Math.min(10, point.abandonRate * 0.22)
           const isSelected = activePoint?.puzzleId === point.puzzleId
           const fill = point.abandonRate >= 25 ? "#ef4444" : "#84cc16"
@@ -674,7 +688,10 @@ function NavigationSankey({ transitions }: { transitions: readonly NavigationFlo
 }
 
 export function NavigationFlowChart({ metrics }: { metrics: NavigationFlowMetrics }) {
-  const maxCount = Math.max(1, ...metrics.transitions.map((t) => t.count))
+  const [showAll, setShowAll] = useState(false)
+  const hasMore = metrics.transitions.length > 8
+  const visibleTransitions = showAll ? metrics.transitions : metrics.transitions.slice(0, 8)
+  const maxCount = Math.max(1, ...visibleTransitions.map((t) => t.count))
 
   if (
     metrics.transitions.length === 0 &&
@@ -704,7 +721,7 @@ export function NavigationFlowChart({ metrics }: { metrics: NavigationFlowMetric
       </div>
 
       <div className="nav-flow-list">
-        {metrics.transitions.map((edge) => (
+        {visibleTransitions.map((edge) => (
           <div key={`${edge.from}->${edge.to}`} className="nav-flow-row">
             <div className="nav-flow-route mono">
               <span>{edge.from}</span>
@@ -726,7 +743,21 @@ export function NavigationFlowChart({ metrics }: { metrics: NavigationFlowMetric
 
       <div className="chart-axis-caption">Transition Count →</div>
 
-      <NavigationSankey transitions={metrics.transitions} />
+      <div className="nav-sankey-container">
+        <NavigationSankey transitions={visibleTransitions} />
+        {hasMore ? (
+          <button
+            type="button"
+            className={`nav-sankey-expand-btn${showAll ? " is-active" : ""}`}
+            onClick={() => setShowAll((prev) => !prev)}
+            title={showAll ? "상위 8개만 보기" : `전체 보기 (${metrics.transitions.length}개)`}
+            aria-label={showAll ? "Show top 8 transitions" : `Show all ${metrics.transitions.length} transitions`}
+            aria-pressed={showAll}
+          >
+            {showAll ? <ArrowsIn size={14} /> : <ArrowsOut size={14} />}
+          </button>
+        ) : null}
+      </div>
 
       {metrics.mapFloorClicks.length > 0 ? (
         <div className="room-targets-strip">

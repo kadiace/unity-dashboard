@@ -104,10 +104,15 @@ export interface PuzzleBoxPlotItem {
 
 export const ROOM_ORDER: readonly { id: string; label: string }[] = [
   { id: "Map", label: "Map" },
-  { id: "ReceptionRoom", label: "Reception Room" },
+  { id: "Salon", label: "Salon" },
   { id: "DiningRoom", label: "Dining Room" },
   { id: "Gallery", label: "Gallery" },
 ]
+
+function normalizeRoomId(raw: string): string {
+  if (raw === "ReceptionRoom") return "Salon"
+  return raw
+}
 
 function asRecord(value: unknown): Record<string, unknown> | null {
   if (typeof value === "object" && value !== null && !Array.isArray(value)) {
@@ -448,7 +453,7 @@ export function computeRoomHeatmaps(logs: readonly LogRecord[]): readonly RoomHe
     if (!data) continue
 
     if (log.event_name === "room_click") {
-      const roomId = getString(data, "room_id", log.scene ?? "")
+      const roomId = normalizeRoomId(getString(data, "room_id", log.scene ?? ""))
       const list = clicksByRoom.get(roomId)
       if (!list) continue
       const x = getNumber(data, "norm_x")
@@ -477,12 +482,12 @@ export function computeRoomHeatmaps(logs: readonly LogRecord[]): readonly RoomHe
         if (tc) tc.set(displayTarget, (tc.get(displayTarget) ?? 0) + 1)
       }
     } else if (log.event_name === "room_hover") {
-      const roomId = getString(data, "room_id", log.scene ?? "")
+      const roomId = normalizeRoomId(getString(data, "room_id", log.scene ?? ""))
       const targetId = getString(data, "target_id")
       const hMap = hoversByRoom.get(roomId)
       if (hMap && targetId) hMap.set(targetId, (hMap.get(targetId) ?? 0) + 1)
     } else if (log.event_name === "room_mouse_path") {
-      const roomId = getString(data, "room_id", log.scene ?? "")
+      const roomId = normalizeRoomId(getString(data, "room_id", log.scene ?? ""))
       const pList = pathsByRoom.get(roomId)
       const csv = getString(data, "points_csv")
       if (!pList || !csv) continue
@@ -578,7 +583,6 @@ export function computeNavigationFlow(logs: readonly LogRecord[]): NavigationFlo
       avgDwellSec: Math.round(e.dwellSum / Math.max(1, e.count)),
     }))
     .sort((a, b) => b.count - a.count)
-    .slice(0, 8)
 
   const mapFloorClicks = Array.from(floorMap.entries())
     .map(([floorId, stats]) => ({ floorId, ...stats }))

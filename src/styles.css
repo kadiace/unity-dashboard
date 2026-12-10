@@ -714,6 +714,17 @@ body {
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
+  user-select: text;
+  cursor: text;
+}
+
+.widget-card.is-editing .widget-title {
+  user-select: none;
+  cursor: grab;
+}
+
+.widget-card.is-dragging .widget-title {
+  cursor: grabbing;
 }
 
 .widget-body {
@@ -1162,6 +1173,35 @@ body {
 .nav-flow-stat {
   text-align: right;
   color: var(--text-muted);
+}
+
+.nav-sankey-container {
+  position: relative;
+  width: 100%;
+}
+
+.nav-sankey-expand-btn {
+  position: absolute;
+  right: 8px;
+  bottom: 8px;
+  width: 26px;
+  height: 26px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 6px;
+  border: 1px solid var(--border);
+  background: var(--surface);
+  color: var(--text-muted);
+  cursor: pointer;
+  transition: background 120ms ease, color 120ms ease, border-color 120ms ease;
+}
+
+.nav-sankey-expand-btn:hover,
+.nav-sankey-expand-btn.is-active {
+  color: var(--text);
+  border-color: var(--accent);
+  background: var(--surface-alt, var(--surface));
 }
 
 .nav-sankey-wrap {
