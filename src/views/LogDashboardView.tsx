@@ -3,22 +3,26 @@ import {
   Check,
   DownloadSimple,
   EyeSlash,
+  FileArrowUp,
   Funnel,
   PencilSimple,
   Plus,
+  UploadSimple,
   X,
 } from "@phosphor-icons/react"
-import { useEffect, useMemo, useRef, useState } from "react"
+import { type ChangeEvent, useEffect, useMemo, useRef, useState } from "react"
 import { collectorApi } from "../api/client"
-import type {
-  Build,
-  DashboardCard,
-  DashboardLayout,
-  LogRecord,
-  ProjectId,
-  Session,
-  SessionId,
-  WidgetKind,
+import {
+  type Build,
+  type BuildId,
+  type DashboardCard,
+  type DashboardLayout,
+  type LogRecord,
+  LogRecordSchema,
+  type ProjectId,
+  type Session,
+  type SessionId,
+  type WidgetKind,
 } from "../api/schemas"
 import { GridCanvas } from "../dashboard/GridCanvas"
 import {
@@ -30,6 +34,114 @@ import { createMockTelemetryDataset, MOCK_VERSION_TAG } from "../dashboard/mockT
 import { WIDGET_CATALOG } from "../dashboard/widgets"
 
 const LOCAL_LAYOUT_KEY = "vm-dashboard-layout-v5"
+
+interface UploadedDataset {
+  fileNames: readonly string[]
+  logs: readonly LogRecord[]
+  sessions: readonly Session[]
+  skippedLines: number
+}
+
+function buildSessionsFromLogs(logs: readonly LogRecord[]): Session[] {
+  const bySession = new Map<
+    SessionId,
+    {
+      session_id: SessionId
+      project_id: ProjectId
+      build_ids: Set<BuildId>
+      versions: Set<string>
+      client_ids: Set<string>
+      first_timestamp_utc: string
+      last_timestamp_utc: string
+      log_count: number
+      error_count: number
+    }
+  >()
+
+  for (const log of logs) {
+    let entry = bySession.get(log.session_id)
+    if (!entry) {
+      entry = {
+        session_id: log.session_id,
+        project_id: log.project_id,
+        build_ids: new Set<BuildId>(),
+        versions: new Set<string>(),
+        client_ids: new Set<string>(),
+        first_timestamp_utc: log.timestamp_utc,
+        last_timestamp_utc: log.timestamp_utc,
+        log_count: 0,
+        error_count: 0,
+      }
+      bySession.set(log.session_id, entry)
+    }
+    entry.build_ids.add(log.build_id)
+    if (log.version) entry.versions.add(log.version)
+    if (log.client_id) entry.client_ids.add(log.client_id)
+    if (log.timestamp_utc < entry.first_timestamp_utc) entry.first_timestamp_utc = log.timestamp_utc
+    if (log.timestamp_utc > entry.last_timestamp_utc) entry.last_timestamp_utc = log.timestamp_utc
+    entry.log_count += 1
+    if (log.level.toLowerCase() === "error") entry.error_count += 1
+  }
+
+  return Array.from(bySession.values())
+    .map((entry) => ({
+      session_id: entry.session_id,
+      project_id: entry.project_id,
+      build_ids: Array.from(entry.build_ids),
+      versions: Array.from(entry.versions),
+      client_ids: Array.from(entry.client_ids),
+      first_timestamp_utc: entry.first_timestamp_utc,
+      last_timestamp_utc: entry.last_timestamp_utc,
+      log_count: entry.log_count,
+      error_count: entry.error_count,
+    }))
+    .sort((a, b) => b.last_timestamp_utc.localeCompare(a.last_timestamp_utc))
+}
+
+function parseRawTelemetryText(text: string): { logs: LogRecord[]; skipped: number } {
+  const trimmed = text.trim()
+  if (!trimmed) return { logs: [], skipped: 0 }
+
+  const logs: LogRecord[] = []
+  let skipped = 0
+
+  const tryPush = (candidate: unknown) => {
+    const parsed = LogRecordSchema.safeParse(candidate)
+    if (parsed.success) logs.push(parsed.data)
+    else skipped += 1
+  }
+
+  // Support JSON array or { logs: [...] } in addition to standard NDJSON/JSONL
+  if (trimmed.startsWith("[")) {
+    try {
+      const arr = JSON.parse(trimmed) as unknown
+      if (Array.isArray(arr)) {
+        for (const item of arr) tryPush(item)
+        return { logs, skipped }
+      }
+    } catch {
+      // Fall through to line-by-line NDJSON parsing
+    }
+  }
+
+  const lines = trimmed.split(/\r?\n/)
+  for (const rawLine of lines) {
+    const line = rawLine.trim()
+    if (!line) continue
+    try {
+      const parsed = JSON.parse(line) as unknown
+      if (parsed && typeof parsed === "object" && "logs" in parsed && Array.isArray((parsed as { logs: unknown }).logs)) {
+        for (const item of (parsed as { logs: unknown[] }).logs) tryPush(item)
+      } else {
+        tryPush(parsed)
+      }
+    } catch {
+      skipped += 1
+    }
+  }
+
+  return { logs, skipped }
+}
 
 function mergeMissingDefaultCards(saved: readonly DashboardCard[]): DashboardCard[] {
   const filtered = saved
@@ -123,27 +235,42 @@ export function LogDashboardView({
   }
 
   const mockDataset = useMemo(() => createMockTelemetryDataset(projectId), [projectId])
-  const isMockMode = selectedVersion === MOCK_VERSION_TAG
+  const [uploadedDataset, setUploadedDataset] = useState<UploadedDataset | null>(null)
+  const [uploadError, setUploadError] = useState<string | null>(null)
+  const fileInputRef = useRef<HTMLInputElement | null>(null)
+  const isUploadedMode = uploadedDataset !== null
+  const isMockMode = !isUploadedMode && selectedVersion === MOCK_VERSION_TAG
   const [fetchedLogs, setFetchedLogs] = useState<readonly LogRecord[]>([])
 
   // Distinct build versions from both builds & sessions (+ v0.0.0 mock preview)
   const availableVersions = useMemo(() => {
+    if (uploadedDataset) {
+      const set = new Set<string>()
+      for (const session of uploadedDataset.sessions) {
+        for (const v of session.versions) set.add(v)
+      }
+      return Array.from(set)
+    }
     const set = new Set<string>([MOCK_VERSION_TAG])
     for (const build of builds) set.add(build.version)
     for (const session of sessions) {
       for (const v of session.versions) set.add(v)
     }
     return Array.from(set)
-  }, [builds, sessions])
+  }, [uploadedDataset, builds, sessions])
 
   // Build IDs matching the selected version (for sessions without `versions` populated)
   const versionBuildIds = useMemo(() => {
-    if (!selectedVersion || isMockMode) return null
+    if (!selectedVersion || isMockMode || isUploadedMode) return null
     return new Set(builds.filter((b) => b.version === selectedVersion).map((b) => b.build_id))
-  }, [builds, selectedVersion, isMockMode])
+  }, [builds, selectedVersion, isMockMode, isUploadedMode])
 
   // Sessions filtered by selected build version
   const versionSessions = useMemo(() => {
+    if (uploadedDataset) {
+      if (!selectedVersion) return uploadedDataset.sessions
+      return uploadedDataset.sessions.filter((s) => s.versions.includes(selectedVersion))
+    }
     if (isMockMode) return mockDataset.sessions
     if (!selectedVersion) return sessions
     return sessions.filter((s) => {
@@ -151,7 +278,7 @@ export function LogDashboardView({
       if (versionBuildIds && s.build_ids.some((id) => versionBuildIds.has(id))) return true
       return false
     })
-  }, [sessions, selectedVersion, versionBuildIds, isMockMode, mockDataset.sessions])
+  }, [uploadedDataset, sessions, selectedVersion, versionBuildIds, isMockMode, mockDataset.sessions])
 
   const excludedSet = useMemo(() => new Set(excludedIds), [excludedIds])
 
@@ -160,9 +287,14 @@ export function LogDashboardView({
     [versionSessions, excludedSet],
   )
 
-  // Load real telemetry logs for included sessions when not in v0.0.0 mock preview
+  const includedSessionIdSet = useMemo(
+    () => new Set(includedSessions.map((s) => s.session_id)),
+    [includedSessions],
+  )
+
+  // Load real telemetry logs for included sessions when not in v0.0.0 mock preview or uploaded mode
   useEffect(() => {
-    if (isMockMode) {
+    if (isMockMode || isUploadedMode) {
       setFetchedLogs([])
       return
     }
@@ -189,14 +321,17 @@ export function LogDashboardView({
     return () => {
       active = false
     }
-  }, [projectId, includedSessions, isMockMode])
+  }, [projectId, includedSessions, isMockMode, isUploadedMode])
 
   const activeLogs = useMemo(() => {
+    if (uploadedDataset) {
+      return uploadedDataset.logs.filter((log) => includedSessionIdSet.has(log.session_id))
+    }
     if (isMockMode) {
       return mockDataset.logs.filter((log) => !excludedSet.has(log.session_id))
     }
     return fetchedLogs
-  }, [isMockMode, mockDataset.logs, excludedSet, fetchedLogs])
+  }, [uploadedDataset, includedSessionIdSet, isMockMode, mockDataset.logs, excludedSet, fetchedLogs])
 
   function toggleExcludeSession(id: SessionId) {
     setExcludedIds((prev) => (prev.includes(id) ? prev.filter((item) => item !== id) : [...prev, id]))
@@ -243,6 +378,51 @@ export function LogDashboardView({
     URL.revokeObjectURL(url)
   }
 
+  async function handleUploadRawFiles(event: ChangeEvent<HTMLInputElement>) {
+    const files = event.target.files
+    if (!files || files.length === 0) return
+    setUploadError(null)
+
+    try {
+      const allLogs: LogRecord[] = []
+      const fileNames: string[] = []
+      let totalSkipped = 0
+
+      for (const file of Array.from(files)) {
+        fileNames.push(file.name)
+        const text = await file.text()
+        const { logs, skipped } = parseRawTelemetryText(text)
+        allLogs.push(...logs)
+        totalSkipped += skipped
+      }
+
+      if (allLogs.length === 0) {
+        setUploadError("유효한 텔레메트리 로그 레코드를 찾지 못했습니다. (.ndjson / .jsonl 파일을 확인해주세요)")
+        return
+      }
+
+      const derivedSessions = buildSessionsFromLogs(allLogs)
+      setUploadedDataset({
+        fileNames,
+        logs: allLogs,
+        sessions: derivedSessions,
+        skippedLines: totalSkipped,
+      })
+      setExcludedIds([])
+      onSelectVersion("")
+    } catch (err) {
+      setUploadError(err instanceof Error ? err.message : "파일을 읽는 중 오류가 발생했습니다.")
+    } finally {
+      event.target.value = ""
+    }
+  }
+
+  function handleClearUploadedData() {
+    setUploadedDataset(null)
+    setUploadError(null)
+    setExcludedIds([])
+  }
+
   return (
     <div>
       <section className="filter-bar" aria-label="Log Dashboard Filters">
@@ -258,7 +438,9 @@ export function LogDashboardView({
               value={selectedVersion}
               onChange={(event) => onSelectVersion(event.target.value)}
             >
-              <option value="">All versions ({sessions.length} sessions)</option>
+              <option value="">
+                All versions ({(uploadedDataset ? uploadedDataset.sessions : sessions).length} sessions)
+              </option>
               {availableVersions.map((version) => (
                 <option key={version} value={version}>
                   {version === MOCK_VERSION_TAG ? `${version} (Mock Preview)` : version}
@@ -277,7 +459,46 @@ export function LogDashboardView({
               >
                 <EyeSlash size={15} />
                 Exclude Sessions
-                {excludedIds.length > 0 ? (
+                {uploadedDataset ? (
+          <div className="excluded-chips" style={{ alignItems: "center", gap: 8 }}>
+            <span className="badge badge-ok" style={{ gap: 5 }}>
+              <FileArrowUp size={13} />
+              Uploaded Raw Data
+            </span>
+            <span className="mono" style={{ fontSize: 12, color: "var(--text-primary)" }}>
+              {uploadedDataset.fileNames.join(", ")}
+            </span>
+            <span className="mono" style={{ fontSize: 11.5, color: "var(--text-muted)" }}>
+              ({uploadedDataset.logs.length.toLocaleString()} logs · {uploadedDataset.sessions.length} sessions
+              {uploadedDataset.skippedLines > 0 ? ` · ${uploadedDataset.skippedLines} skipped` : ""})
+            </span>
+            <button
+              type="button"
+              className="btn btn-sm"
+              onClick={handleClearUploadedData}
+              style={{ marginLeft: "auto" }}
+            >
+              <X size={13} />
+              Back to Live Data
+            </button>
+          </div>
+        ) : null}
+
+        {uploadError ? (
+          <div className="excluded-chips" style={{ color: "var(--danger)", fontSize: 12.5 }}>
+            <span>{uploadError}</span>
+            <button
+              type="button"
+              className="btn btn-sm btn-ghost"
+              onClick={() => setUploadError(null)}
+              style={{ marginLeft: "auto" }}
+            >
+              <X size={13} />
+            </button>
+          </div>
+        ) : null}
+
+        {excludedIds.length > 0 ? (
                   <span className="badge badge-danger mono" style={{ height: 20, padding: "0 7px" }}>
                     -{excludedIds.length}
                   </span>
@@ -288,7 +509,46 @@ export function LogDashboardView({
                 <div className="popover-panel" role="dialog" aria-label="Exclude sessions">
                   <div className="popover-header">
                     <span>Sessions ({versionSessions.length})</span>
-                    {excludedIds.length > 0 ? (
+                    {uploadedDataset ? (
+          <div className="excluded-chips" style={{ alignItems: "center", gap: 8 }}>
+            <span className="badge badge-ok" style={{ gap: 5 }}>
+              <FileArrowUp size={13} />
+              Uploaded Raw Data
+            </span>
+            <span className="mono" style={{ fontSize: 12, color: "var(--text-primary)" }}>
+              {uploadedDataset.fileNames.join(", ")}
+            </span>
+            <span className="mono" style={{ fontSize: 11.5, color: "var(--text-muted)" }}>
+              ({uploadedDataset.logs.length.toLocaleString()} logs · {uploadedDataset.sessions.length} sessions
+              {uploadedDataset.skippedLines > 0 ? ` · ${uploadedDataset.skippedLines} skipped` : ""})
+            </span>
+            <button
+              type="button"
+              className="btn btn-sm"
+              onClick={handleClearUploadedData}
+              style={{ marginLeft: "auto" }}
+            >
+              <X size={13} />
+              Back to Live Data
+            </button>
+          </div>
+        ) : null}
+
+        {uploadError ? (
+          <div className="excluded-chips" style={{ color: "var(--danger)", fontSize: 12.5 }}>
+            <span>{uploadError}</span>
+            <button
+              type="button"
+              className="btn btn-sm btn-ghost"
+              onClick={() => setUploadError(null)}
+              style={{ marginLeft: "auto" }}
+            >
+              <X size={13} />
+            </button>
+          </div>
+        ) : null}
+
+        {excludedIds.length > 0 ? (
                       <button
                         type="button"
                         className="btn btn-sm btn-ghost"
@@ -335,6 +595,25 @@ export function LogDashboardView({
                 </div>
               ) : null}
             </div>
+
+            <input
+              ref={fileInputRef}
+              type="file"
+              accept=".ndjson,.jsonl,.json,.txt"
+              multiple
+              style={{ display: "none" }}
+              onChange={(event) => void handleUploadRawFiles(event)}
+            />
+
+            <button
+              type="button"
+              className={`btn${isUploadedMode ? " btn-primary" : ""}`}
+              onClick={() => fileInputRef.current?.click()}
+              title="Upload local .ndjson / .jsonl raw telemetry files"
+            >
+              <UploadSimple size={15} />
+              Upload Raw Data
+            </button>
 
             <button
               type="button"
@@ -417,6 +696,45 @@ export function LogDashboardView({
             </button>
           </div>
         </div>
+
+        {uploadedDataset ? (
+          <div className="excluded-chips" style={{ alignItems: "center", gap: 8 }}>
+            <span className="badge badge-ok" style={{ gap: 5 }}>
+              <FileArrowUp size={13} />
+              Uploaded Raw Data
+            </span>
+            <span className="mono" style={{ fontSize: 12, color: "var(--text-primary)" }}>
+              {uploadedDataset.fileNames.join(", ")}
+            </span>
+            <span className="mono" style={{ fontSize: 11.5, color: "var(--text-muted)" }}>
+              ({uploadedDataset.logs.length.toLocaleString()} logs · {uploadedDataset.sessions.length} sessions
+              {uploadedDataset.skippedLines > 0 ? ` · ${uploadedDataset.skippedLines} skipped` : ""})
+            </span>
+            <button
+              type="button"
+              className="btn btn-sm"
+              onClick={handleClearUploadedData}
+              style={{ marginLeft: "auto" }}
+            >
+              <X size={13} />
+              Back to Live Data
+            </button>
+          </div>
+        ) : null}
+
+        {uploadError ? (
+          <div className="excluded-chips" style={{ color: "var(--danger)", fontSize: 12.5 }}>
+            <span>{uploadError}</span>
+            <button
+              type="button"
+              className="btn btn-sm btn-ghost"
+              onClick={() => setUploadError(null)}
+              style={{ marginLeft: "auto" }}
+            >
+              <X size={13} />
+            </button>
+          </div>
+        ) : null}
 
         {excludedIds.length > 0 ? (
           <div className="excluded-chips">
