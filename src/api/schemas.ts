@@ -18,6 +18,8 @@ export type SessionId = z.infer<typeof SessionIdSchema>
 
 export const TARGET_PROJECT = ProjectIdSchema.parse(TARGET_PROJECT_ID)
 
+export const BuildChannelSchema = z.enum(["prod", "dev"])
+
 export const BuildSchema = z.object({
   project_id: ProjectIdSchema,
   version: z.string().min(1),
@@ -27,6 +29,7 @@ export const BuildSchema = z.object({
   size_bytes: z.number().int().nonnegative(),
   sha256: z.string().min(1),
   uploaded_utc: IsoUtcSchema,
+  channel: BuildChannelSchema.default("prod"),
 })
 
 export const SessionSchema = z.object({
@@ -68,6 +71,7 @@ export const AutoBuildRunSchema = z.object({
   finished_utc: IsoUtcSchema.nullable().optional(),
   build_id: z.string().nullable().optional(),
   error: z.string().nullable().optional(),
+  channel: BuildChannelSchema.default("prod"),
 })
 
 export const AutoBuildStatusSchema = z.object({
@@ -76,6 +80,7 @@ export const AutoBuildStatusSchema = z.object({
   project_id: z.string(),
   repo_path: z.string(),
   branch: z.string(),
+  develop_branch: z.string().default("develop"),
   tag_prefix: z.string(),
   poll_interval_seconds: z.number().int(),
   last_checked_utc: IsoUtcSchema.nullable().optional(),
@@ -84,6 +89,21 @@ export const AutoBuildStatusSchema = z.object({
   active_step: z.string().nullable().optional(),
   last_error: z.string().nullable().optional(),
   recent_runs: z.array(AutoBuildRunSchema).default([]),
+})
+
+export const DevelopCommitSchema = z.object({
+  sha: z.string().min(1),
+  short_sha: z.string().min(1),
+  message: z.string(),
+  author_name: z.string(),
+  author_email: z.string(),
+  author_avatar_url: z.string().nullable().optional(),
+  authored_utc: IsoUtcSchema,
+})
+
+export const DevelopCommitsResponseSchema = z.object({
+  branch: z.string(),
+  commits: z.array(DevelopCommitSchema),
 })
 
 export const WidgetKindSchema = z.enum([
@@ -145,11 +165,14 @@ export const CollectorErrorBodySchema = z.object({
   message: z.string(),
 })
 
+export type BuildChannel = z.infer<typeof BuildChannelSchema>
 export type Build = z.infer<typeof BuildSchema>
 export type Session = z.infer<typeof SessionSchema>
 export type LogRecord = z.infer<typeof LogRecordSchema>
 export type AutoBuildRun = z.infer<typeof AutoBuildRunSchema>
 export type AutoBuildStatus = z.infer<typeof AutoBuildStatusSchema>
+export type DevelopCommit = z.infer<typeof DevelopCommitSchema>
+export type DevelopCommitsResponse = z.infer<typeof DevelopCommitsResponseSchema>
 export type WidgetKind = z.infer<typeof WidgetKindSchema>
 export type DashboardCard = z.infer<typeof DashboardCardSchema>
 export type DashboardLayout = z.infer<typeof DashboardLayoutSchema>

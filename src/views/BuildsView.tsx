@@ -1,10 +1,15 @@
 import {
   ArrowClockwise,
+  CaretDown,
+  CaretUp,
   ChartBar,
+  Check,
   CheckCircle,
   Clock,
+  Code,
   DownloadSimple,
   GitBranch,
+  GitCommit,
   Package,
   Play,
   SpinnerGap,
@@ -12,9 +17,15 @@ import {
   WarningCircle,
   XCircle,
 } from "@phosphor-icons/react"
-import { useEffect, useMemo, useRef, useState } from "react"
+import { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import { buildDownloadUrl, collectorApi, getErrorMessage } from "../api/client"
-import type { AutoBuildStatus, Build, ProjectId } from "../api/schemas"
+import type {
+  AutoBuildStatus,
+  Build,
+  BuildChannel,
+  DevelopCommit,
+  ProjectId,
+} from "../api/schemas"
 
 function formatBytes(bytes: number | null | undefined): string {
   if (bytes === null || bytes === undefined) return "—"
@@ -27,8 +38,45 @@ function formatTime(iso: string | null | undefined): string {
   return new Date(iso).toLocaleString()
 }
 
+function getInitials(name: string): string {
+  const trimmed = name.trim()
+  if (!trimmed) return "?"
+  const parts = trimmed.split(/\s+/)
+  if (parts.length >= 2) {
+    return `${parts[0]?.[0] ?? ""}${parts[1]?.[0] ?? ""}`.toUpperCase()
+  }
+  return trimmed.slice(0, 2).toUpperCase()
+}
+
+function CommitAvatar({ name, avatarUrl }: { name: string; avatarUrl?: string | null | undefined }) {
+  const [failed, setFailed] = useState(false)
+
+  useEffect(() => {
+    setFailed(false)
+  }, [avatarUrl])
+
+  if (!avatarUrl || failed) {
+    return (
+      <span className="commit-avatar-fallback" aria-hidden="true">
+        {getInitials(name)}
+      </span>
+    )
+  }
+
+  return (
+    <img
+      className="commit-avatar"
+      src={avatarUrl}
+      alt={name}
+      loading="lazy"
+      onError={() => setFailed(true)}
+    />
+  )
+}
+
 interface UnifiedBuildRow {
   key: string
+  channel: BuildChannel
   status: "building" | "succeeded" | "failed"
   version: string
   buildId: string
@@ -59,12 +107,45 @@ export function BuildsView({
   onRefresh,
   onOpenLogsForVersion,
 }: BuildsViewProps) {
+  const [channelTab, setChannelTab] = useState<BuildChannel>("prod")
   const [autoStatus, setAutoStatus] = useState<AutoBuildStatus | null>(null)
   const [statusError, setStatusError] = useState("")
   const [triggering, setTriggering] = useState(false)
+
+  const [devCommits, setDevCommits] = useState<readonly DevelopCommit[]>([])
+  const [devBranchName, setDevBranchName] = useState("develop")
+  const [devCommitsLoading, setDevCommitsLoading] = useState(false)
+  const [devCommitsError, setDevCommitsError] = useState("")
+  const [selectedCommitSha, setSelectedCommitSha] = useState("")
+  const [commitListOpen, setCommitListOpen] = useState(true)
+
   const prevStateRef = useRef<string | null>(null)
   const onRefreshRef = useRef(onRefresh)
   onRefreshRef.current = onRefresh
+
+  const loadDevelopCommits = useCallback(async (refresh: boolean) => {
+    setDevCommitsLoading(true)
+    setDevCommitsError("")
+    try {
+      const res = await collectorApi.listDevelopCommits({ limit: 30, refresh })
+      setDevBranchName(res.branch)
+      setDevCommits(res.commits)
+      setSelectedCommitSha((prev) => {
+        if (prev && res.commits.some((c) => c.sha === prev)) return prev
+        return res.commits[0]?.sha ?? ""
+      })
+    } catch (err) {
+      setDevCommitsError(getErrorMessage(err))
+    } finally {
+      setDevCommitsLoading(false)
+    }
+  }, [])
+
+  useEffect(() => {
+    if (channelTab === "dev" && devCommits.length === 0 && !devCommitsLoading) {
+      void loadDevelopCommits(true)
+    }
+  }, [channelTab, devCommits.length, devCommitsLoading, loadDevelopCommits])
 
   useEffect(() => {
     let active = true
@@ -107,6 +188,22 @@ export function BuildsView({
     }
   }
 
+  async function handleDevelopBuild() {
+    if (!selectedCommitSha) return
+    setTriggering(true)
+    try {
+      await collectorApi.triggerDevelopBuild(selectedCommitSha)
+      const next = await collectorApi.getAutoBuildStatus()
+      setAutoStatus(next)
+      setStatusError("")
+      onRefresh()
+    } catch (err) {
+      setStatusError(getErrorMessage(err))
+    } finally {
+      setTriggering(false)
+    }
+  }
+
   const unifiedRows = useMemo<UnifiedBuildRow[]>(() => {
     const buildById = new Map<string, Build>()
     for (const b of builds) buildById.set(b.build_id, b)
@@ -125,8 +222,11 @@ export function BuildsView({
             ? "failed"
             : "succeeded"
 
+      const rowChannel: BuildChannel = matchedBuild?.channel ?? run.channel ?? "prod"
+
       rows.push({
         key: run.build_id ?? `${run.tag}-${run.started_utc}`,
+        channel: rowChannel,
         status: normalizedStatus,
         version: run.tag,
         buildId: run.build_id ?? "—",
@@ -145,6 +245,7 @@ export function BuildsView({
       if (seenBuildIds.has(build.build_id)) continue
       rows.push({
         key: build.build_id,
+        channel: build.channel ?? "prod",
         status: "succeeded",
         version: build.version,
         buildId: build.build_id,
@@ -168,103 +269,329 @@ export function BuildsView({
     })
   }, [autoStatus, builds])
 
+  const prodRows = useMemo(
+    () => unifiedRows.filter((row) => row.channel === "prod"),
+    [unifiedRows],
+  )
+  const devRows = useMemo(
+    () => unifiedRows.filter((row) => row.channel === "dev"),
+    [unifiedRows],
+  )
+  const activeRows = channelTab === "prod" ? prodRows : devRows
+  const selectedCommit = useMemo(
+    () => devCommits.find((c) => c.sha === selectedCommitSha) ?? null,
+    [devCommits, selectedCommitSha],
+  )
+
   const isBusy = autoStatus?.state === "checking" || autoStatus?.state === "building"
 
   return (
     <div className="section-stack">
-      <section className="autobuild-card" aria-label="Auto-Build Status">
-        <div className="autobuild-info">
-          <div className="autobuild-title-row">
-            <h2 className="autobuild-title">Auto-Build Pipeline</h2>
-            {autoStatus ? (
-              <span
-                className={`badge ${
-                  autoStatus.state === "building" || autoStatus.state === "checking"
-                    ? "badge-accent"
-                    : autoStatus.state === "error"
-                      ? "badge-danger"
-                      : "badge-ok"
-                }`}
+      <div className="build-channel-bar">
+        <div className="build-channel-tabs" role="tablist" aria-label="Build channel">
+          <button
+            type="button"
+            role="tab"
+            className="build-channel-tab"
+            aria-selected={channelTab === "prod"}
+            onClick={() => setChannelTab("prod")}
+          >
+            <Package size={15} />
+            Prod Build
+            <span className="build-channel-count mono">{prodRows.length}</span>
+          </button>
+          <button
+            type="button"
+            role="tab"
+            className="build-channel-tab"
+            aria-selected={channelTab === "dev"}
+            onClick={() => setChannelTab("dev")}
+          >
+            <Code size={15} />
+            Development Build
+            <span className="build-channel-count mono">{devRows.length}</span>
+          </button>
+        </div>
+      </div>
+
+      {channelTab === "prod" ? (
+        <section className="autobuild-card" aria-label="Auto-Build Status">
+          <div className="autobuild-info">
+            <div className="autobuild-title-row">
+              <h2 className="autobuild-title">Prod Auto-Build Pipeline</h2>
+              {autoStatus ? (
+                <span
+                  className={`badge ${
+                    autoStatus.state === "building" || autoStatus.state === "checking"
+                      ? "badge-accent"
+                      : autoStatus.state === "error"
+                        ? "badge-danger"
+                        : "badge-ok"
+                  }`}
+                >
+                  {isBusy ? (
+                    <SpinnerGap size={13} className="spin" />
+                  ) : autoStatus.state === "error" ? (
+                    <WarningCircle size={13} />
+                  ) : (
+                    <CheckCircle size={13} />
+                  )}
+                  {autoStatus.state === "building"
+                    ? "빌드 중"
+                    : autoStatus.state === "checking"
+                      ? "원격 확인 중"
+                      : autoStatus.state === "error"
+                        ? "오류"
+                        : "감시 중"}
+                </span>
+              ) : (
+                <span className="badge">연결 중…</span>
+              )}
+              {autoStatus?.latest_remote_tag ? (
+                <span className="badge badge-accent mono">
+                  <Tag size={12} />
+                  {autoStatus.latest_remote_tag}
+                </span>
+              ) : null}
+            </div>
+
+            <div className="autobuild-meta">
+              <span>
+                <GitBranch size={13} style={{ verticalAlign: "-2px", marginRight: 4 }} />
+                <span className="mono">
+                  origin/{autoStatus?.branch ?? "master"} ({autoStatus?.tag_prefix ?? "v"}*)
+                </span>
+              </span>
+              {autoStatus?.latest_remote_commit ? (
+                <span className="mono">commit {autoStatus.latest_remote_commit.slice(0, 10)}</span>
+              ) : null}
+              <span>
+                <Clock size={13} style={{ verticalAlign: "-2px", marginRight: 4 }} />
+                Last check: {formatTime(autoStatus?.last_checked_utc)}
+              </span>
+            </div>
+
+            {autoStatus?.last_error || statusError ? (
+              <div className="autobuild-error" role="alert">
+                {autoStatus?.last_error || statusError}
+              </div>
+            ) : null}
+          </div>
+
+          <div className="autobuild-actions">
+            <button
+              type="button"
+              className="btn btn-primary"
+              disabled={triggering || isBusy}
+              onClick={() => void handleSync(false)}
+            >
+              {isBusy || triggering ? (
+                <SpinnerGap size={15} className="spin" />
+              ) : (
+                <Play size={15} weight="fill" />
+              )}
+              Check &amp; Build
+            </button>
+            <button
+              type="button"
+              className="btn"
+              disabled={triggering || isBusy}
+              onClick={() => void handleSync(true)}
+              title="Force rebuild of the latest remote version tag"
+            >
+              <ArrowClockwise size={15} />
+              Rebuild Latest
+            </button>
+          </div>
+        </section>
+      ) : (
+        <section className="dev-commit-card" aria-label="Development Build">
+          <div className="dev-commit-header">
+            <div className="autobuild-info">
+              <div className="autobuild-title-row">
+                <h2 className="autobuild-title">Development Build</h2>
+                <span className="badge badge-warn">Development</span>
+                {autoStatus ? (
+                  <span
+                    className={`badge ${
+                      autoStatus.state === "building" || autoStatus.state === "checking"
+                        ? "badge-accent"
+                        : autoStatus.state === "error"
+                          ? "badge-danger"
+                          : "badge-ok"
+                    }`}
+                  >
+                    {isBusy ? (
+                      <SpinnerGap size={13} className="spin" />
+                    ) : autoStatus.state === "error" ? (
+                      <WarningCircle size={13} />
+                    ) : (
+                      <CheckCircle size={13} />
+                    )}
+                    {autoStatus.state === "building"
+                      ? "빌드 중"
+                      : autoStatus.state === "checking"
+                        ? "원격 확인 중"
+                        : autoStatus.state === "error"
+                          ? "오류"
+                          : "대기 중"}
+                  </span>
+                ) : null}
+              </div>
+              <div className="autobuild-meta">
+                <span>
+                  <GitBranch size={13} style={{ verticalAlign: "-2px", marginRight: 4 }} />
+                  <span className="mono">origin/{devBranchName}</span>
+                </span>
+                <span>커밋을 선택하고 빌드하면 Unity Development Build로 빌드됩니다.</span>
+              </div>
+            </div>
+
+            <div className="autobuild-actions">
+              <button
+                type="button"
+                className="btn"
+                disabled={devCommitsLoading}
+                onClick={() => void loadDevelopCommits(true)}
               >
-                {isBusy ? (
-                  <SpinnerGap size={13} className="spin" />
-                ) : autoStatus.state === "error" ? (
-                  <WarningCircle size={13} />
+                <ArrowClockwise size={15} className={devCommitsLoading ? "spin" : undefined} />
+                커밋 새로고침
+              </button>
+              <button
+                type="button"
+                className="btn btn-primary"
+                disabled={!selectedCommitSha || triggering || isBusy}
+                onClick={() => void handleDevelopBuild()}
+              >
+                {isBusy || triggering ? (
+                  <SpinnerGap size={15} className="spin" />
                 ) : (
-                  <CheckCircle size={13} />
+                  <Play size={15} weight="fill" />
                 )}
-                {autoStatus.state === "building"
-                  ? "빌드 중"
-                  : autoStatus.state === "checking"
-                    ? "원격 확인 중"
-                    : autoStatus.state === "error"
-                      ? "오류"
-                      : "감시 중"}
-              </span>
-            ) : (
-              <span className="badge">연결 중…</span>
-            )}
-            {autoStatus?.latest_remote_tag ? (
-              <span className="badge badge-accent mono">
-                <Tag size={12} />
-                {autoStatus.latest_remote_tag}
-              </span>
-            ) : null}
+                Development Build
+              </button>
+            </div>
           </div>
 
-          <div className="autobuild-meta">
-            <span>
-              <GitBranch size={13} style={{ verticalAlign: "-2px", marginRight: 4 }} />
-              <span className="mono">
-                origin/{autoStatus?.branch ?? "master"} ({autoStatus?.tag_prefix ?? "v"}*)
-              </span>
-            </span>
-            {autoStatus?.latest_remote_commit ? (
-              <span className="mono">commit {autoStatus.latest_remote_commit.slice(0, 10)}</span>
-            ) : null}
-            <span>
-              <Clock size={13} style={{ verticalAlign: "-2px", marginRight: 4 }} />
-              Last check: {formatTime(autoStatus?.last_checked_utc)}
-            </span>
-          </div>
-
-          {autoStatus?.last_error || statusError ? (
+          {autoStatus?.last_error || statusError || devCommitsError ? (
             <div className="autobuild-error" role="alert">
-              {autoStatus?.last_error || statusError}
+              {devCommitsError || autoStatus?.last_error || statusError}
             </div>
           ) : null}
-        </div>
 
-        <div className="autobuild-actions">
-          <button
-            type="button"
-            className="btn btn-primary"
-            disabled={triggering || isBusy}
-            onClick={() => void handleSync(false)}
-          >
-            {isBusy || triggering ? (
-              <SpinnerGap size={15} className="spin" />
-            ) : (
-              <Play size={15} weight="fill" />
-            )}
-            Check &amp; Build
-          </button>
-          <button
-            type="button"
-            className="btn"
-            disabled={triggering || isBusy}
-            onClick={() => void handleSync(true)}
-            title="Force rebuild of the latest remote version tag"
-          >
-            <ArrowClockwise size={15} />
-            Rebuild Latest
-          </button>
-        </div>
-      </section>
+          <div className="commit-toggle-wrap">
+            <button
+              type="button"
+              className="commit-toggle-trigger"
+              aria-expanded={commitListOpen}
+              onClick={() => setCommitListOpen((prev) => !prev)}
+            >
+              <div className="commit-toggle-summary">
+                {selectedCommit ? (
+                  <>
+                    <CommitAvatar
+                      name={selectedCommit.author_name}
+                      avatarUrl={selectedCommit.author_avatar_url}
+                    />
+                    <div className="commit-main">
+                      <span className="commit-message">{selectedCommit.message}</span>
+                      <span className="commit-sub">
+                        <span className="commit-author">{selectedCommit.author_name}</span>
+                        <span>·</span>
+                        <span>{formatTime(selectedCommit.authored_utc)}</span>
+                      </span>
+                    </div>
+                    <span className="commit-sha-pill mono">
+                      <GitCommit size={12} style={{ verticalAlign: "-2px", marginRight: 4 }} />
+                      {selectedCommit.short_sha}
+                    </span>
+                  </>
+                ) : (
+                  <span style={{ color: "var(--text-muted)", fontSize: 13 }}>
+                    {devCommitsLoading
+                      ? "develop 브랜치 커밋을 불러오는 중…"
+                      : "빌드할 develop 브랜치 커밋을 선택하세요"}
+                  </span>
+                )}
+              </div>
+              <span
+                style={{
+                  display: "inline-flex",
+                  alignItems: "center",
+                  gap: 6,
+                  fontSize: 12,
+                  color: "var(--text-muted)",
+                  flexShrink: 0,
+                }}
+              >
+                <span className="mono">{devCommits.length} commits</span>
+                {commitListOpen ? <CaretUp size={15} /> : <CaretDown size={15} />}
+              </span>
+            </button>
+
+            {commitListOpen ? (
+              <div className="commit-toggle-list" role="listbox" aria-label="Develop branch commits">
+                {devCommitsLoading && devCommits.length === 0 ? (
+                  <div style={{ padding: 20, textAlign: "center", color: "var(--text-muted)" }}>
+                    <SpinnerGap size={18} className="spin" />
+                  </div>
+                ) : devCommits.length === 0 ? (
+                  <div style={{ padding: 20, textAlign: "center", color: "var(--text-muted)" }}>
+                    커밋 목록이 비어 있습니다.
+                  </div>
+                ) : (
+                  devCommits.map((commit) => {
+                    const isSelected = commit.sha === selectedCommitSha
+                    return (
+                      <button
+                        key={commit.sha}
+                        type="button"
+                        role="option"
+                        aria-selected={isSelected}
+                        className={`commit-row${isSelected ? " selected" : ""}`}
+                        onClick={() => setSelectedCommitSha(commit.sha)}
+                      >
+                        <CommitAvatar
+                          name={commit.author_name}
+                          avatarUrl={commit.author_avatar_url}
+                        />
+                        <div className="commit-main">
+                          <span className="commit-message" title={commit.message}>
+                            {commit.message}
+                          </span>
+                          <span className="commit-sub">
+                            <span className="commit-author">{commit.author_name}</span>
+                            <span>·</span>
+                            <span>{formatTime(commit.authored_utc)}</span>
+                          </span>
+                        </div>
+                        <span className="commit-sha-pill mono">{commit.short_sha}</span>
+                        <span
+                          style={{
+                            width: 18,
+                            display: "inline-flex",
+                            justifyContent: "center",
+                            color: "var(--accent)",
+                            flexShrink: 0,
+                          }}
+                        >
+                          {isSelected ? <Check size={16} weight="bold" /> : null}
+                        </span>
+                      </button>
+                    )
+                  })
+                )}
+              </div>
+            ) : null}
+          </div>
+        </section>
+      )}
 
       <section className="list-card" aria-label="Builds List">
         <div className="list-header">
-          <h2>Builds ({unifiedRows.length})</h2>
+          <h2>
+            {channelTab === "prod" ? "Prod Builds" : "Development Builds"} ({activeRows.length})
+          </h2>
           <button type="button" className="btn btn-sm" onClick={onRefresh} disabled={loading}>
             <ArrowClockwise size={14} className={loading ? "spin" : undefined} />
             Refresh
@@ -277,13 +604,28 @@ export function BuildsView({
             <h3>Failed to load builds</h3>
             <span>{error}</span>
           </div>
-        ) : unifiedRows.length === 0 ? (
+        ) : activeRows.length === 0 ? (
           <div className="empty-state">
             <Package size={30} />
-            <h3>{loading ? "Loading builds…" : "No builds yet"}</h3>
+            <h3>
+              {loading
+                ? "Loading builds…"
+                : channelTab === "prod"
+                  ? "No prod builds yet"
+                  : "No development builds yet"}
+            </h3>
             <span>
-              Push a version tag (e.g. <span className="mono">v0.1.0</span>) to{" "}
-              <span className="mono">origin/master</span> or click Check &amp; Build.
+              {channelTab === "prod" ? (
+                <>
+                  Push a version tag (e.g. <span className="mono">v0.1.0</span>) to{" "}
+                  <span className="mono">origin/master</span> or click Check &amp; Build.
+                </>
+              ) : (
+                <>
+                  위 <span className="mono">origin/{devBranchName}</span> 커밋 목록에서 커밋을
+                  선택하고 Development Build를 실행하세요.
+                </>
+              )}
             </span>
           </div>
         ) : (
@@ -301,7 +643,7 @@ export function BuildsView({
                 </tr>
               </thead>
               <tbody>
-                {unifiedRows.map((row) => (
+                {activeRows.map((row) => (
                   <tr key={row.key}>
                     <td>
                       <div style={{ display: "flex", flexDirection: "column", gap: 4 }}>

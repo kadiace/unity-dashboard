@@ -9,6 +9,8 @@ import {
   CollectorErrorBodySchema,
   type DashboardLayout,
   DashboardLayoutResponseSchema,
+  type DevelopCommitsResponse,
+  DevelopCommitsResponseSchema,
   type LogsPage,
   LogsResponseSchema,
   type ProjectId,
@@ -148,6 +150,24 @@ export const collectorApi = {
   async triggerAutoBuildSync(force = false): Promise<void> {
     await http.post("autobuild/sync", {
       searchParams: force ? { force: "true" } : undefined,
+      retry: 0,
+    })
+  },
+
+  async listDevelopCommits(options?: {
+    limit?: number
+    refresh?: boolean
+  }): Promise<DevelopCommitsResponse> {
+    const searchParams: Record<string, string | number> = {
+      limit: options?.limit ?? 30,
+    }
+    if (options?.refresh) searchParams["refresh"] = "true"
+    return requestJson("autobuild/develop/commits", DevelopCommitsResponseSchema, { searchParams })
+  },
+
+  async triggerDevelopBuild(commitSha: string): Promise<void> {
+    await http.post("autobuild/develop/build", {
+      json: { commit_sha: commitSha },
       retry: 0,
     })
   },
