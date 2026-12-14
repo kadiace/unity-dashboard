@@ -11,10 +11,12 @@ export const DEFAULT_DASHBOARD_LAYOUT: DashboardLayout = {
     { id: "chart-funnel", kind: "chart-funnel", title: "Funnel & Drop-off", x: 0, y: 2, w: 6, h: 4 },
     { id: "chart-puzzle-matrix", kind: "chart-puzzle-matrix", title: "Puzzle Difficulty Matrix", x: 6, y: 2, w: 6, h: 4 },
     { id: "chart-puzzle-detail", kind: "chart-puzzle-detail", title: "Puzzle Deep Inspector", x: 0, y: 6, w: 12, h: 7 },
-    { id: "chart-room-heatmap", kind: "chart-room-heatmap", title: "Room Affordance Heatmap", x: 0, y: 13, w: 7, h: 6 },
-    { id: "chart-navigation-flow", kind: "chart-navigation-flow", title: "Navigation & Map Flow", x: 7, y: 13, w: 5, h: 5 },
-    { id: "chart-reentry-noise", kind: "chart-reentry-noise", title: "Unnecessary Re-entry & Noise", x: 0, y: 19, w: 12, h: 5 },
-    { id: "sessions-list", kind: "session-list", title: "Included Sessions", x: 0, y: 24, w: 12, h: 3 },
+    { id: "chart-dropoff-autopsy", kind: "chart-dropoff-autopsy", title: "Drop-off Autopsy", x: 0, y: 13, w: 6, h: 5 },
+    { id: "chart-reentry-noise", kind: "chart-reentry-noise", title: "Unnecessary Re-entry & Noise", x: 6, y: 13, w: 6, h: 5 },
+    { id: "chart-progression-split", kind: "chart-progression-split", title: "Progression Path & Post-Unlock Split", x: 0, y: 18, w: 12, h: 6 },
+    { id: "chart-room-heatmap", kind: "chart-room-heatmap", title: "Room Affordance Heatmap", x: 0, y: 24, w: 7, h: 6 },
+    { id: "chart-navigation-flow", kind: "chart-navigation-flow", title: "Navigation & Map Flow", x: 7, y: 24, w: 5, h: 5 },
+    { id: "sessions-list", kind: "session-list", title: "Included Sessions", x: 0, y: 30, w: 12, h: 3 },
   ],
 }
 

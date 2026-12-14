@@ -1,16 +1,20 @@
 import type { LogRecord, Session } from "../api/schemas"
 import {
+  computeDropoffAutopsy,
   computeFunnelBoxPlots,
   computeFunnelMetrics,
   computeNavigationFlow,
+  computeProgressionSplit,
   computePuzzleBoxPlots,
   computePuzzleDetails,
   computePuzzleMatrix,
   computeReentryNoise,
   computeRoomHeatmaps,
+  type DropoffAutopsyMetrics,
   type FunnelBoxPlotItem,
   type FunnelMetrics,
   type NavigationFlowMetrics,
+  type ProgressionSplitMetrics,
   type PuzzleBoxPlotItem,
   type PuzzleDetailSummary,
   type PuzzleMatrixPoint,
@@ -25,6 +29,8 @@ export interface DashboardAnalyticsBundle {
   puzzleBoxPlots: readonly PuzzleBoxPlotItem[]
   puzzleDetails: PuzzleDetailSummary
   reentryNoise: ReentryNoiseMetrics
+  dropoffAutopsy: DropoffAutopsyMetrics
+  progressionSplit: ProgressionSplitMetrics
   roomHeatmaps: readonly RoomHeatmapData[]
   navigationFlow: NavigationFlowMetrics
   totalLogs: number
@@ -41,6 +47,8 @@ export function computeAnalyticsBundle(
     puzzleBoxPlots: computePuzzleBoxPlots(logs),
     puzzleDetails: computePuzzleDetails(logs),
     reentryNoise: computeReentryNoise(logs),
+    dropoffAutopsy: computeDropoffAutopsy(logs, sessions),
+    progressionSplit: computeProgressionSplit(logs, sessions),
     roomHeatmaps: computeRoomHeatmaps(logs),
     navigationFlow: computeNavigationFlow(logs),
     totalLogs: logs.length,

@@ -118,6 +118,8 @@ export const WidgetKindSchema = z.enum([
   "chart-puzzle-undos",
   "chart-puzzle-restarts",
   "chart-reentry-noise",
+  "chart-dropoff-autopsy",
+  "chart-progression-split",
   "chart-room-heatmap",
   "chart-navigation-flow",
   "chart-slot-errors",

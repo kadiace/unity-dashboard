@@ -2053,3 +2053,91 @@ body {
   font-size: 9.5px;
   color: var(--text-muted);
 }
+
+/* Drop-off Autopsy */
+.autopsy-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  overflow-y: auto;
+  flex: 1;
+}
+
+.autopsy-card {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  padding: 8px 10px;
+  border-radius: 8px;
+  border: 1px solid var(--border-subtle);
+  background: var(--bg-subtle);
+}
+
+.autopsy-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.autopsy-id-wrap {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+}
+
+.autopsy-client {
+  font-size: 10.5px;
+  color: var(--text-muted);
+}
+
+.autopsy-metrics {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 11px;
+  color: var(--text-secondary);
+}
+
+.autopsy-body {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  font-size: 11px;
+}
+
+.autopsy-10s-label {
+  color: var(--text-muted);
+  flex-shrink: 0;
+}
+
+.autopsy-10s-text {
+  color: var(--text-primary);
+}
+
+/* Progression & Post-Unlock Split */
+.split-bucket-list {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+}
+
+.split-bucket-row {
+  display: grid;
+  grid-template-columns: 122px 1fr 94px;
+  align-items: center;
+  gap: 8px;
+  font-size: 11px;
+}
+
+.split-bucket-label {
+  color: var(--text-secondary);
+}
+
+.split-bucket-val {
+  text-align: right;
+  font-size: 10.5px;
+  color: var(--text-muted);
+}

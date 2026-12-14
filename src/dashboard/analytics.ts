@@ -1348,3 +1348,456 @@ export function computePuzzleDetails(logs: readonly LogRecord[]): PuzzleDetailSu
     puzzles: rawItems,
   }
 }
+
+export type DropoffCauseKind =
+  | "intro_early"
+  | "mid_puzzle_stuck"
+  | "post_clear_exhaustion"
+  | "locked_door_or_map"
+  | "room_idle"
+
+export interface DropoffSessionCard {
+  sessionId: string
+  clientId: string
+  durationSec: number
+  clearedCount: number
+  clearedPuzzles: readonly string[]
+  lastScene: string
+  lastPuzzleId: string | null
+  lastCheckpoint: string
+  cause: DropoffCauseKind
+  causeLabel: string
+  last10sSummary: string
+  last10sEventCount: number
+}
+
+export interface DropoffAutopsyMetrics {
+  totalSessions: number
+  completerCount: number
+  dropoutCount: number
+  dropoutRate: number
+  byCause: readonly { cause: DropoffCauseKind; label: string; count: number }[]
+  dropouts: readonly DropoffSessionCard[]
+}
+
+export function computeDropoffAutopsy(
+  logs: readonly LogRecord[],
+  sessions: readonly Session[],
+): DropoffAutopsyMetrics {
+  const bySession = groupSortedLogsBySession(logs)
+  const allSessionIds = new Set<string>([
+    ...sessions.map((s) => s.session_id),
+    ...bySession.keys(),
+  ])
+
+  const causeLabelMap: Record<DropoffCauseKind, string> = {
+    intro_early: "초반/인트로 이탈",
+    mid_puzzle_stuck: "퍼즐 도중 포기·좌절",
+    post_clear_exhaustion: "고난도 클리어 직후 탈진",
+    locked_door_or_map: "잠긴 문·맵 탐색 후 종료",
+    room_idle: "방 탐색 중 종료",
+  }
+
+  const causeCounts = new Map<DropoffCauseKind, number>()
+  const dropouts: DropoffSessionCard[] = []
+  let completerCount = 0
+
+  for (const sessionId of allSessionIds) {
+    const recs = bySession.get(sessionId) ?? []
+    let reachedDemoEnd = false
+    let lastCheckpoint = "none"
+    const clearedSet = new Set<string>()
+    let activePuzzle: string | null = null
+    let lastPuzzleId: string | null = null
+    let lastClearMs = 0
+    let lastClearPuzzleId: string | null = null
+    let lastAbandonMs = 0
+    let lastLockedOrMapMs = 0
+
+    for (const log of recs) {
+      const d = asRecord(log.data_json)
+      const tsMs = parseTimestampMs(log.timestamp_utc)
+      if (log.event_name === "funnel_checkpoint" && d) {
+        const cp = getString(d, "checkpoint")
+        if (cp) lastCheckpoint = cp
+        if (cp === "demo_end") reachedDemoEnd = true
+      } else if (log.event_name === "puzzle_start" && d) {
+        const pid = getString(d, "puzzle_id")
+        if (pid) {
+          activePuzzle = pid
+          lastPuzzleId = pid
+        }
+      } else if (log.event_name === "puzzle_clear" && d) {
+        const pid = getString(d, "puzzle_id")
+        if (pid) {
+          clearedSet.add(pid)
+          lastPuzzleId = pid
+          lastClearMs = tsMs
+          lastClearPuzzleId = pid
+        }
+        activePuzzle = null
+      } else if (log.event_name === "puzzle_abandon" && d) {
+        const pid = getString(d, "puzzle_id")
+        if (pid) lastPuzzleId = pid
+        lastAbandonMs = tsMs
+        activePuzzle = null
+      } else if (log.event_name === "locked_door_click") {
+        lastLockedOrMapMs = tsMs
+      } else if (log.event_name === "scene_transition" && d) {
+        if (getString(d, "to_scene") === "Map") {
+          lastLockedOrMapMs = tsMs
+        }
+      }
+    }
+
+    if (reachedDemoEnd) {
+      completerCount++
+      continue
+    }
+
+    const firstRec = recs[0]
+    const lastRec = recs[recs.length - 1]
+    const firstMs = firstRec ? parseTimestampMs(firstRec.timestamp_utc) : 0
+    const lastMs = lastRec ? parseTimestampMs(lastRec.timestamp_utc) : 0
+    const durationSec = Math.max(0, Math.round((lastMs - firstMs) / 1000))
+    const lastScene = normalizeRoomId(lastRec?.scene ?? "Unknown")
+
+    // Last 10s behavior extraction (excluding mouse path)
+    const last10sEvents = recs.filter(
+      (r) => r.event_name !== "room_mouse_path" && parseTimestampMs(r.timestamp_utc) >= lastMs - 10_000,
+    )
+    let undoCnt = 0
+    let restartCnt = 0
+    let misopCnt = 0
+    let placeCnt = 0
+    let abandonCnt = 0
+    let lockedDoorCnt = 0
+    let lastTransition = ""
+
+    for (const r of last10sEvents) {
+      const d = asRecord(r.data_json)
+      if (r.event_name === "puzzle_input" && d) {
+        const act = getString(d, "action_type")
+        if (act === "undo") undoCnt++
+        else if (act === "restart") restartCnt++
+        else if (isToolMisopAction(act)) misopCnt++
+        else if (act === "piece_place" || act === "mirror_place") placeCnt++
+      } else if (r.event_name === "puzzle_abandon") {
+        abandonCnt++
+      } else if (r.event_name === "locked_door_click") {
+        lockedDoorCnt++
+      } else if (r.event_name === "scene_transition" && d) {
+        lastTransition = `${normalizeRoomId(getString(d, "from_scene"))}→${normalizeRoomId(getString(d, "to_scene"))}`
+      }
+    }
+
+    const summaryParts: string[] = []
+    if (undoCnt >= 3) summaryParts.push(`연속 Undo ${undoCnt}회`)
+    else if (undoCnt > 0) summaryParts.push(`Undo ${undoCnt}회`)
+    if (restartCnt > 0) summaryParts.push(`재시작 ${restartCnt}회`)
+    if (misopCnt > 0) summaryParts.push(`도구 오조작 ${misopCnt}회`)
+    if (placeCnt > 0) summaryParts.push(`조각 배치 ${placeCnt}회`)
+    if (abandonCnt > 0) summaryParts.push(`퍼즐 포기 ${abandonCnt}회`)
+    if (lockedDoorCnt > 0) summaryParts.push("2층 잠긴 문 클릭")
+    if (lastTransition) summaryParts.push(lastTransition)
+    const last10sSummary = summaryParts.length > 0 ? summaryParts.join(" · ") : "종료 직전 별도 조작 없음"
+
+    let cause: DropoffCauseKind = "room_idle"
+    let causeLabel = causeLabelMap.room_idle
+    if (clearedSet.size === 0 && lastPuzzleId === null) {
+      cause = "intro_early"
+      causeLabel = `초반 이탈 (${lastScene})`
+    } else if (activePuzzle !== null || (lastAbandonMs > 0 && lastMs - lastAbandonMs <= 20_000)) {
+      cause = "mid_puzzle_stuck"
+      causeLabel = `퍼즐 도중 좌절 (${activePuzzle ?? lastPuzzleId ?? "?"})`
+    } else if (lastLockedOrMapMs > 0 && lastMs - lastLockedOrMapMs <= 20_000) {
+      cause = "locked_door_or_map"
+      causeLabel = "잠긴 문·맵 확인 후 종료"
+    } else if (lastClearMs > 0 && lastMs - lastClearMs <= 30_000) {
+      cause = "post_clear_exhaustion"
+      causeLabel = `클리어 직후 탈진 (${lastClearPuzzleId ?? "?"})`
+    } else {
+      cause = "room_idle"
+      causeLabel = `방 탐색 중 종료 (${lastScene})`
+    }
+
+    causeCounts.set(cause, (causeCounts.get(cause) ?? 0) + 1)
+
+    const sessionMeta = sessions.find((s) => s.session_id === sessionId)
+    dropouts.push({
+      sessionId,
+      clientId: (firstRec?.client_id ?? sessionMeta?.client_ids[0] ?? "").slice(0, 8),
+      durationSec,
+      clearedCount: clearedSet.size,
+      clearedPuzzles: Array.from(clearedSet).sort(comparePuzzleOrder),
+      lastScene,
+      lastPuzzleId: activePuzzle ?? lastPuzzleId,
+      lastCheckpoint,
+      cause,
+      causeLabel,
+      last10sSummary,
+      last10sEventCount: last10sEvents.length,
+    })
+  }
+
+  dropouts.sort((a, b) => b.clearedCount - a.clearedCount || b.durationSec - a.durationSec)
+
+  const byCause = Array.from(causeCounts.entries())
+    .map(([cause, count]) => ({ cause, label: causeLabelMap[cause], count }))
+    .sort((a, b) => b.count - a.count)
+
+  const totalSessions = allSessionIds.size
+  return {
+    totalSessions,
+    completerCount,
+    dropoutCount: dropouts.length,
+    dropoutRate: totalSessions > 0 ? Math.round((dropouts.length / totalSessions) * 100) : 0,
+    byCause,
+    dropouts,
+  }
+}
+
+export interface ProgressionOrderRow {
+  puzzleId: string
+  roomId: string
+  enteredCount: number
+  avgRank: number
+  firstPickCount: number
+}
+
+export interface PostUnlockBucket {
+  id: string
+  label: string
+  count: number
+  avgExtraClears: number
+}
+
+export interface ClientSplitStat {
+  clientId: string
+  sessions: number
+  demoEndCount: number
+  immediateUnlockCount: number
+  extendedPlayCount: number
+  avgClearedPuzzles: number
+}
+
+export interface ProgressionSplitMetrics {
+  totalSessions: number
+  tutorialSkipCount: number
+  tutorialSkipRate: number
+  firstPuzzlePicks: readonly { puzzleId: string; count: number; pct: number }[]
+  orderRows: readonly ProgressionOrderRow[]
+  readyCount: number
+  unlockedCount: number
+  demoEndCount: number
+  unlockChannels: { galleryDoor: number; mapScreen: number }
+  immediateUnlockCount: number
+  extendedPlayCount: number
+  avgExtraClearsWhenExtended: number
+  postDemoContinueCount: number
+  postDemoContinueRate: number
+  latencyBuckets: readonly PostUnlockBucket[]
+  clientSplits: readonly ClientSplitStat[]
+}
+
+export function computeProgressionSplit(
+  logs: readonly LogRecord[],
+  sessions: readonly Session[],
+): ProgressionSplitMetrics {
+  const bySession = groupSortedLogsBySession(logs)
+  const totalSessions = Math.max(sessions.length, bySession.size)
+
+  let tutorialSkipCount = 0
+  const firstPickMap = new Map<string, number>()
+  const rankSums = new Map<string, { sum: number; count: number; firstCount: number }>()
+
+  let readyCount = 0
+  let unlockedCount = 0
+  let demoEndCount = 0
+  let galleryDoor = 0
+  let mapScreen = 0
+  let immediateUnlockCount = 0
+  let extendedPlayCount = 0
+  let extendedExtraClearSum = 0
+  let postDemoContinueCount = 0
+
+  const bucketDefs = [
+    { id: "lt30s", label: "< 30초 (즉시 해금)", maxSec: 30, count: 0, extraSum: 0 },
+    { id: "30s_5m", label: "30초 ~ 5분", maxSec: 300, count: 0, extraSum: 0 },
+    { id: "5m_10m", label: "5분 ~ 10분", maxSec: 600, count: 0, extraSum: 0 },
+    { id: "gt10m", label: "10분+ (전부 정복)", maxSec: Number.POSITIVE_INFINITY, count: 0, extraSum: 0 },
+  ]
+
+  interface ClientAcc {
+    sessions: number
+    demoEndCount: number
+    immediateUnlockCount: number
+    extendedPlayCount: number
+    clearedSum: number
+  }
+  const clientMap = new Map<string, ClientAcc>()
+
+  for (const recs of bySession.values()) {
+    const firstRec = recs[0]
+    const clientId = (firstRec?.client_id ?? "unknown").slice(0, 6)
+    let cAcc = clientMap.get(clientId)
+    if (!cAcc) {
+      cAcc = { sessions: 0, demoEndCount: 0, immediateUnlockCount: 0, extendedPlayCount: 0, clearedSum: 0 }
+      clientMap.set(clientId, cAcc)
+    }
+    cAcc.sessions++
+
+    const enteredOrder: string[] = []
+    const enteredSet = new Set<string>()
+    const clearedSet = new Set<string>()
+    let readyIdx = -1
+    let readyElapsed = -1
+    let unlockIdx = -1
+    let unlockElapsed = -1
+    let unlockScene = ""
+    let demoEndIdx = -1
+
+    for (let i = 0; i < recs.length; i++) {
+      const log = recs[i]
+      if (!log) continue
+      const d = asRecord(log.data_json)
+      if (!d) continue
+
+      if (log.event_name === "puzzle_start") {
+        const pid = getString(d, "puzzle_id")
+        if (pid && !enteredSet.has(pid)) {
+          enteredSet.add(pid)
+          enteredOrder.push(pid)
+        }
+      } else if (log.event_name === "puzzle_clear") {
+        const pid = getString(d, "puzzle_id")
+        if (pid) clearedSet.add(pid)
+      } else if (log.event_name === "funnel_checkpoint") {
+        const cp = getString(d, "checkpoint")
+        const elapsed = getNumber(d, "session_elapsed_sec", -1)
+        if (cp === "floor2_unlock_ready" && readyIdx < 0) {
+          readyIdx = i
+          readyElapsed = elapsed
+        } else if (cp === "floor2_unlocked" && unlockIdx < 0) {
+          unlockIdx = i
+          unlockElapsed = elapsed
+          unlockScene = normalizeRoomId(log.scene ?? "")
+        } else if (cp === "demo_end" && demoEndIdx < 0) {
+          demoEndIdx = i
+        }
+      }
+    }
+
+    cAcc.clearedSum += clearedSet.size
+
+    if (enteredOrder.length > 0) {
+      const firstPid = enteredOrder[0] ?? ""
+      if (firstPid && firstPid !== "vs_100") tutorialSkipCount++
+      if (firstPid) firstPickMap.set(firstPid, (firstPickMap.get(firstPid) ?? 0) + 1)
+      enteredOrder.forEach((pid, idx) => {
+        const prev = rankSums.get(pid) ?? { sum: 0, count: 0, firstCount: 0 }
+        prev.sum += idx + 1
+        prev.count++
+        if (idx === 0) prev.firstCount++
+        rankSums.set(pid, prev)
+      })
+    }
+
+    if (readyIdx >= 0) readyCount++
+    if (unlockIdx >= 0) {
+      unlockedCount++
+      if (unlockScene === "Map") mapScreen++
+      else galleryDoor++
+
+      if (readyIdx >= 0 && readyElapsed >= 0 && unlockElapsed >= 0) {
+        const gapSec = Math.max(0, unlockElapsed - readyElapsed)
+        const extraClears = recs
+          .slice(readyIdx + 1, unlockIdx)
+          .filter((r) => r.event_name === "puzzle_clear").length
+
+        if (gapSec < 30) {
+          immediateUnlockCount++
+          cAcc.immediateUnlockCount++
+        } else {
+          extendedPlayCount++
+          extendedExtraClearSum += extraClears
+          cAcc.extendedPlayCount++
+        }
+
+        const bucket = bucketDefs.find((b) => gapSec < b.maxSec)
+        if (bucket) {
+          bucket.count++
+          bucket.extraSum += extraClears
+        }
+      }
+    }
+
+    if (demoEndIdx >= 0) {
+      demoEndCount++
+      cAcc.demoEndCount++
+      const afterDemo = recs
+        .slice(demoEndIdx + 1)
+        .filter((r) => r.event_name !== "room_mouse_path")
+      const continuedPuzzle =
+        afterDemo.some((r) => r.event_name === "puzzle_start") || afterDemo.length >= 10
+      if (continuedPuzzle) postDemoContinueCount++
+    }
+  }
+
+  const firstPuzzlePicks = Array.from(firstPickMap.entries())
+    .map(([puzzleId, count]) => ({
+      puzzleId,
+      count,
+      pct: totalSessions > 0 ? Math.round((count / totalSessions) * 100) : 0,
+    }))
+    .sort((a, b) => b.count - a.count)
+
+  const orderRows: ProgressionOrderRow[] = Array.from(rankSums.entries())
+    .map(([puzzleId, r]) => ({
+      puzzleId,
+      roomId: getPuzzleRoomId(puzzleId),
+      enteredCount: r.count,
+      avgRank: Number((r.sum / Math.max(1, r.count)).toFixed(1)),
+      firstPickCount: r.firstCount,
+    }))
+    .sort((a, b) => a.avgRank - b.avgRank)
+
+  const latencyBuckets: PostUnlockBucket[] = bucketDefs.map((b) => ({
+    id: b.id,
+    label: b.label,
+    count: b.count,
+    avgExtraClears: b.count > 0 ? Number((b.extraSum / b.count).toFixed(1)) : 0,
+  }))
+
+  const clientSplits: ClientSplitStat[] = Array.from(clientMap.entries())
+    .map(([clientId, c]) => ({
+      clientId,
+      sessions: c.sessions,
+      demoEndCount: c.demoEndCount,
+      immediateUnlockCount: c.immediateUnlockCount,
+      extendedPlayCount: c.extendedPlayCount,
+      avgClearedPuzzles: c.sessions > 0 ? Number((c.clearedSum / c.sessions).toFixed(1)) : 0,
+    }))
+    .sort((a, b) => b.sessions - a.sessions)
+
+  return {
+    totalSessions,
+    tutorialSkipCount,
+    tutorialSkipRate: totalSessions > 0 ? Math.round((tutorialSkipCount / totalSessions) * 100) : 0,
+    firstPuzzlePicks,
+    orderRows,
+    readyCount,
+    unlockedCount,
+    demoEndCount,
+    unlockChannels: { galleryDoor, mapScreen },
+    immediateUnlockCount,
+    extendedPlayCount,
+    avgExtraClearsWhenExtended:
+      extendedPlayCount > 0 ? Number((extendedExtraClearSum / extendedPlayCount).toFixed(1)) : 0,
+    postDemoContinueCount,
+    postDemoContinueRate:
+      demoEndCount > 0 ? Math.round((postDemoContinueCount / demoEndCount) * 100) : 0,
+    latencyBuckets,
+    clientSplits,
+  }
+}

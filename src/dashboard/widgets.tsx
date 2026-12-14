@@ -8,10 +8,12 @@ import {
   DownloadSimple,
   EyeSlash,
   FunnelSimple,
+  GitBranch,
   ListBullets,
   MapTrifold,
   Pulse,
   SquaresFour,
+  WarningOctagon,
 } from "@phosphor-icons/react"
 import type { ReactNode } from "react"
 import { buildSessionExportUrl } from "../api/client"
@@ -34,9 +36,11 @@ import {
   RoomHeatmapChart,
 } from "./AnalyticsCharts"
 import {
+  computeDropoffAutopsy,
   computeFunnelBoxPlots,
   computeFunnelMetrics,
   computeNavigationFlow,
+  computeProgressionSplit,
   computePuzzleBoxPlots,
   computePuzzleDetails,
   computePuzzleMatrix,
@@ -44,7 +48,11 @@ import {
   computeRoomHeatmaps,
 } from "./analytics"
 import type { DashboardAnalyticsBundle } from "./analyticsBundle"
-import { PuzzleDetailPanel } from "./InsightCharts"
+import {
+  DropoffAutopsyPanel,
+  ProgressionSplitPanel,
+  PuzzleDetailPanel,
+} from "./InsightCharts"
 
 export interface WidgetContext {
   projectId: ProjectId
@@ -99,6 +107,20 @@ export const WIDGET_CATALOG: readonly WidgetCatalogEntry[] = [
     description: "Short accidental re-entries (<=5s & <=1 move) excluded from puzzle stats vs true abandons",
     defaultW: 6,
     defaultH: 5,
+  },
+  {
+    kind: "chart-dropoff-autopsy",
+    label: "Drop-off Autopsy",
+    description: "Incomplete session cause classification and final 10s behavior inspection",
+    defaultW: 6,
+    defaultH: 5,
+  },
+  {
+    kind: "chart-progression-split",
+    label: "Progression Path & Post-Unlock Split",
+    description: "Actual puzzle order, tutorial skip rate, bimodal floor-2 unlock delay & post-demo continue rate",
+    defaultW: 12,
+    defaultH: 6,
   },
   {
     kind: "chart-room-heatmap",
@@ -170,6 +192,10 @@ export function renderWidgetIcon(kind: WidgetKind): ReactNode {
       return <ChartBar size={15} />
     case "chart-reentry-noise":
       return <ArrowCounterClockwise size={15} />
+    case "chart-dropoff-autopsy":
+      return <WarningOctagon size={15} />
+    case "chart-progression-split":
+      return <GitBranch size={15} />
     case "chart-room-heatmap":
       return <Crosshair size={15} />
     case "chart-navigation-flow":
@@ -281,6 +307,23 @@ export function renderWidgetBody(card: DashboardCard, ctx: WidgetContext): React
 
   if (card.kind === "chart-reentry-noise") {
     return <ReentryNoiseChart metrics={ctx.analytics?.reentryNoise ?? computeReentryNoise(ctx.logs)} />
+  }
+
+  if (card.kind === "chart-dropoff-autopsy") {
+    return (
+      <DropoffAutopsyPanel
+        metrics={ctx.analytics?.dropoffAutopsy ?? computeDropoffAutopsy(ctx.logs, ctx.sessions)}
+        onExcludeSession={ctx.onExcludeSession}
+      />
+    )
+  }
+
+  if (card.kind === "chart-progression-split") {
+    return (
+      <ProgressionSplitPanel
+        metrics={ctx.analytics?.progressionSplit ?? computeProgressionSplit(ctx.logs, ctx.sessions)}
+      />
+    )
   }
 
   if (card.kind === "chart-room-heatmap") {

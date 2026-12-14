@@ -1,6 +1,13 @@
-import { Warning } from "@phosphor-icons/react"
+import { EyeSlash, Warning } from "@phosphor-icons/react"
 import { useEffect, useState } from "react"
-import type { BoxPlotStats, PuzzleDetailItem, PuzzleDetailSummary } from "./analytics"
+import type { SessionId } from "../api/schemas"
+import type {
+  BoxPlotStats,
+  DropoffAutopsyMetrics,
+  ProgressionSplitMetrics,
+  PuzzleDetailItem,
+  PuzzleDetailSummary,
+} from "./analytics"
 
 function formatDuration(seconds: number): string {
   const mins = Math.floor(seconds / 60)
@@ -293,6 +300,229 @@ export function PuzzleDetailPanel({ summary }: { summary: PuzzleDetailSummary })
                 })}
               </div>
             )}
+          </div>
+        </div>
+      </div>
+    </div>
+  )
+}
+
+export function DropoffAutopsyPanel({
+  metrics,
+  onExcludeSession,
+}: {
+  metrics: DropoffAutopsyMetrics
+  onExcludeSession?: (sessionId: SessionId) => void
+}) {
+  if (metrics.totalSessions === 0) {
+    return (
+      <div className="chart-slot">
+        <span className="chart-slot-title">No session telemetry yet</span>
+        <span className="chart-slot-sub">Incomplete sessions and their final 10s behaviors will appear here.</span>
+      </div>
+    )
+  }
+
+  return (
+    <div className="analytics-stack">
+      <div className="analytics-meta-row analytics-meta-between">
+        <div className="analytics-meta-row">
+          <span className="analytics-pill">
+            미완주 세션{" "}
+            <strong className={`mono${metrics.dropoutCount > 0 ? " text-danger" : " text-ok"}`}>
+              {metrics.dropoutCount}/{metrics.totalSessions} ({metrics.dropoutRate}%)
+            </strong>
+          </span>
+          <span className="analytics-pill">
+            데모 완주 <strong className="mono text-ok">{metrics.completerCount}명</strong>
+          </span>
+        </div>
+        <div className="analytics-meta-row">
+          {metrics.byCause.map((item) => (
+            <span key={item.cause} className="badge mono">
+              {item.label} {item.count}
+            </span>
+          ))}
+        </div>
+      </div>
+
+      {metrics.dropouts.length === 0 ? (
+        <div className="boxplot-empty mono">모든 활성 세션이 Demo End까지 완주했습니다.</div>
+      ) : (
+        <div className="autopsy-list">
+          {metrics.dropouts.map((d) => {
+            const badgeClass =
+              d.cause === "mid_puzzle_stuck"
+                ? "badge-danger"
+                : d.cause === "post_clear_exhaustion" || d.cause === "locked_door_or_map"
+                  ? "badge-warn"
+                  : ""
+            return (
+              <div key={d.sessionId} className="autopsy-card">
+                <div className="autopsy-head">
+                  <div className="autopsy-id-wrap">
+                    <strong className="mono">{d.sessionId.slice(0, 12)}</strong>
+                    {d.clientId ? <span className="autopsy-client mono">PC {d.clientId}</span> : null}
+                    <span className={`badge ${badgeClass}`}>{d.causeLabel}</span>
+                  </div>
+                  <div className="autopsy-metrics mono">
+                    <span>클리어 {d.clearedCount}개</span>
+                    <span>체류 {formatDuration(d.durationSec)}</span>
+                    <span>마지막 {d.lastPuzzleId ?? d.lastScene}</span>
+                    {onExcludeSession ? (
+                      <button
+                        type="button"
+                        className="btn btn-sm btn-ghost"
+                        title="Exclude this session"
+                        onClick={() => onExcludeSession(d.sessionId as SessionId)}
+                      >
+                        <EyeSlash size={13} />
+                      </button>
+                    ) : null}
+                  </div>
+                </div>
+                <div className="autopsy-body">
+                  <span className="autopsy-10s-label">종료 직전 10초:</span>
+                  <span className="autopsy-10s-text mono">{d.last10sSummary}</span>
+                </div>
+              </div>
+            )
+          })}
+        </div>
+      )}
+    </div>
+  )
+}
+
+export function ProgressionSplitPanel({ metrics }: { metrics: ProgressionSplitMetrics }) {
+  if (metrics.totalSessions === 0) {
+    return (
+      <div className="chart-slot">
+        <span className="chart-slot-title">No progression data yet</span>
+        <span className="chart-slot-sub">Puzzle order and post-unlock retention patterns appear here.</span>
+      </div>
+    )
+  }
+
+  const maxBucket = Math.max(1, ...metrics.latencyBuckets.map((b) => b.count))
+
+  return (
+    <div className="analytics-stack">
+      <div className="analytics-meta-row">
+        <span className="analytics-pill">
+          튜토리얼(vs_100) 스킵{" "}
+          <strong className={`mono${metrics.tutorialSkipRate >= 15 ? " text-warn" : ""}`}>
+            {metrics.tutorialSkipCount}/{metrics.totalSessions} ({metrics.tutorialSkipRate}%)
+          </strong>
+        </span>
+        <span className="analytics-pill">
+          즉시 해금(&lt;30s) vs 추가 플레이{" "}
+          <strong className="mono">
+            {metrics.immediateUnlockCount}명 / {metrics.extendedPlayCount}명
+          </strong>
+        </span>
+        <span className="analytics-pill">
+          해금 경로{" "}
+          <strong className="mono">
+            화랑 문 {metrics.unlockChannels.galleryDoor} · 맵 {metrics.unlockChannels.mapScreen}
+          </strong>
+        </span>
+        <span className="analytics-pill">
+          엔딩 후 계속 풀기{" "}
+          <strong className="mono text-ok">
+            {metrics.postDemoContinueCount}/{metrics.demoEndCount} ({metrics.postDemoContinueRate}%)
+          </strong>
+        </span>
+      </div>
+
+      <div className="puzzle-detail-two-col">
+        {/* Left: Post-Unlock Bimodal Latency Histogram + PC Cohort Split */}
+        <div className="puzzle-detail-card">
+          <div className="section-mini-title">
+            2층 해금 준비 &rarr; 실제 해금 지연 분포 (추가 클리어 평균 +{metrics.avgExtraClearsWhenExtended}개)
+          </div>
+          <div className="split-bucket-list">
+            {metrics.latencyBuckets.map((b) => (
+              <div key={b.id} className="split-bucket-row">
+                <span className="split-bucket-label">{b.label}</span>
+                <div className="reentry-track">
+                  <div
+                    className={`reentry-seg ${b.id === "lt30s" ? "seg-accent" : b.id === "gt10m" ? "seg-ok" : "seg-amber"}`}
+                    style={{ width: `${Math.round((b.count / maxBucket) * 100)}%` }}
+                  />
+                </div>
+                <span className="split-bucket-val mono">
+                  <strong>{b.count}명</strong>
+                  {b.count > 0 && b.avgExtraClears > 0 ? ` (+${b.avgExtraClears}개)` : ""}
+                </span>
+              </div>
+            ))}
+          </div>
+
+          {metrics.clientSplits.length > 0 ? (
+            <div className="analytics-table-wrap" style={{ marginTop: 6 }}>
+              <div className="section-mini-title">PC(client_id)별 해금 양극화 비교</div>
+              <table className="analytics-table mono">
+                <thead>
+                  <tr>
+                    <th>PC</th>
+                    <th>세션</th>
+                    <th>완주</th>
+                    <th>즉시해금</th>
+                    <th>추가정복</th>
+                    <th>평균클리어</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {metrics.clientSplits.map((c) => (
+                    <tr key={c.clientId}>
+                      <td>{c.clientId}</td>
+                      <td>{c.sessions}</td>
+                      <td>{c.demoEndCount}</td>
+                      <td>{c.immediateUnlockCount}</td>
+                      <td>{c.extendedPlayCount}</td>
+                      <td>{c.avgClearedPuzzles}개</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          ) : null}
+        </div>
+
+        {/* Right: Actual Progression Order & First Puzzle Picks */}
+        <div className="puzzle-detail-card">
+          <div className="section-mini-title">실제 퍼즐 진입 평균 순번 (Progression Order)</div>
+          <div className="analytics-meta-row" style={{ marginBottom: 4 }}>
+            {metrics.firstPuzzlePicks.slice(0, 4).map((fp) => (
+              <span key={fp.puzzleId} className="badge mono">
+                1st: {fp.puzzleId} ({fp.count}명 · {fp.pct}%)
+              </span>
+            ))}
+          </div>
+          <div className="analytics-table-wrap">
+            <table className="analytics-table mono">
+              <thead>
+                <tr>
+                  <th>평균 순번</th>
+                  <th>퍼즐</th>
+                  <th>방</th>
+                  <th>진입 세션</th>
+                  <th>첫 진입</th>
+                </tr>
+              </thead>
+              <tbody>
+                {metrics.orderRows.map((row) => (
+                  <tr key={row.puzzleId}>
+                    <td>#{row.avgRank}</td>
+                    <td>{row.puzzleId}</td>
+                    <td>{row.roomId}</td>
+                    <td>{row.enteredCount}</td>
+                    <td>{row.firstPickCount > 0 ? `${row.firstPickCount}명` : "-"}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
           </div>
         </div>
       </div>
