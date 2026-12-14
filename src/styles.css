@@ -2202,3 +2202,162 @@ body {
   cursor: crosshair;
   user-select: none;
 }
+
+/* Runtime Error Stream & Telemetry Health */
+.no-select {
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+.error-health-root {
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+.error-sig-strip {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.error-sig-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  max-width: 100%;
+  padding: 5px 8px;
+  border-radius: 8px;
+  border: 1px solid var(--border-subtle);
+  background: var(--bg-subtle);
+  color: var(--text-primary);
+  cursor: pointer;
+  font: inherit;
+  font-size: 11px;
+  text-align: left;
+}
+
+.error-sig-pill:hover {
+  border-color: var(--border-strong);
+  background: var(--bg-hover);
+}
+
+.error-sig-pill.is-selected {
+  border-color: var(--danger);
+  background: var(--danger-soft);
+}
+
+.error-sig-msg {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  max-width: 440px;
+}
+
+.error-sig-cnt {
+  color: var(--text-muted);
+  flex-shrink: 0;
+}
+
+.error-stream-shell {
+  display: flex;
+  flex-direction: column;
+  border-radius: 8px;
+  border: 1px solid var(--border-subtle);
+  background: var(--bg-subtle);
+  overflow: hidden;
+}
+
+.error-stream-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 10px;
+  font-size: 10.5px;
+  color: var(--text-muted);
+  background: var(--bg-surface);
+  border-bottom: 1px solid var(--border-subtle);
+}
+
+/* Default 5 rows visible (~34px per row * 5 = 170px) with smooth infinite scrolling */
+.error-stream-viewport {
+  height: 175px;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+}
+
+.error-stream-row {
+  display: grid;
+  grid-template-columns: 205px minmax(0, 1fr);
+  align-items: start;
+  gap: 10px;
+  min-height: 34px;
+  padding: 7px 10px;
+  border-bottom: 1px solid var(--border-subtle);
+  font-size: 11.5px;
+  line-height: 1.4;
+}
+
+.error-stream-row:hover {
+  background: var(--bg-hover);
+}
+
+.error-row-meta {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 10px;
+  color: var(--text-muted);
+  white-space: nowrap;
+  padding-top: 1px;
+}
+
+.error-row-idx {
+  min-width: 24px;
+  color: var(--text-muted);
+}
+
+.error-row-time {
+  color: var(--text-secondary);
+}
+
+.error-row-sid {
+  padding: 1px 4px;
+  border-radius: 4px;
+  background: var(--bg-surface);
+  border: 1px solid var(--border-subtle);
+}
+
+.error-row-scene {
+  color: var(--accent);
+}
+
+/* Strictly selectable log content so dragging selects ONLY clean log lines */
+.error-row-log-text {
+  user-select: text;
+  -webkit-user-select: text;
+  cursor: text;
+  color: var(--text-primary);
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+.error-stream-footer {
+  padding: 6px 10px;
+  text-align: center;
+  font-size: 10.5px;
+  color: var(--text-muted);
+}
+
+.event-dist-strip {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.event-dist-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}

@@ -1,5 +1,6 @@
 import {
   ArrowCounterClockwise,
+  Bug,
   ChartBar,
   ChartLine,
   ChartPieSlice,
@@ -49,11 +50,13 @@ import {
   computePuzzleMatrix,
   computeReentryNoise,
   computeRoomHeatmaps,
+  computeTelemetryHealth,
   computeToolCausality,
 } from "./analytics"
 import type { DashboardAnalyticsBundle } from "./analyticsBundle"
 import {
   DropoffAutopsyPanel,
+  ErrorHealthPanel,
   PlayerArchetypeScatterPanel,
   ProgressionSplitPanel,
   PuzzleDetailPanel,
@@ -68,8 +71,10 @@ export interface WidgetContext {
   logs: readonly LogRecord[]
   allNonExcludedLogs?: readonly LogRecord[]
   analytics?: DashboardAnalyticsBundle | null
+  excludedIds: readonly SessionId[]
   excludedCount: number
   brushFilteredIds: readonly SessionId[] | null
+  useLocalEndpoint: boolean
   onExcludeSession: (sessionId: SessionId) => void
   onExcludeSessions: (sessionIds: readonly SessionId[]) => void
   onSetBrushFilter: (sessionIds: readonly SessionId[] | null) => void
@@ -165,18 +170,11 @@ export const WIDGET_CATALOG: readonly WidgetCatalogEntry[] = [
     defaultH: 5,
   },
   {
-    kind: "chart-slot-errors",
-    label: "Error Trend (Chart Slot)",
-    description: "Placeholder slot ready for error trend chart",
-    defaultW: 6,
-    defaultH: 4,
-  },
-  {
-    kind: "chart-slot-events",
-    label: "Event Distribution (Chart Slot)",
-    description: "Placeholder slot ready for event breakdown chart",
-    defaultW: 6,
-    defaultH: 4,
+    kind: "chart-error-health",
+    label: "Runtime Error & Telemetry Health",
+    description: "Error signatures, 5-line infinite-scroll error logs (log-only drag copy), unfinished starts & events",
+    defaultW: 12,
+    defaultH: 5,
   },
   {
     kind: "chart-slot-timeline",
@@ -232,6 +230,8 @@ export function renderWidgetIcon(kind: WidgetKind): ReactNode {
       return <Crosshair size={15} />
     case "chart-navigation-flow":
       return <MapTrifold size={15} />
+    case "chart-error-health":
+      return <Bug size={15} />
     case "chart-slot-errors":
       return <ChartLine size={15} />
     case "chart-slot-events":
@@ -383,6 +383,20 @@ export function renderWidgetBody(card: DashboardCard, ctx: WidgetContext): React
         onClearBrushFilter={ctx.onClearBrushFilter}
         onClearExcluded={ctx.onClearExcluded}
         onResetAllFilters={ctx.onResetAllFilters}
+      />
+    )
+  }
+
+  if (card.kind === "chart-error-health") {
+    return (
+      <ErrorHealthPanel
+        metrics={ctx.analytics?.telemetryHealth ?? computeTelemetryHealth(ctx.logs, ctx.sessions)}
+        projectId={ctx.projectId}
+        selectedVersion={ctx.selectedVersion}
+        excludedIds={ctx.excludedIds}
+        brushFilteredIds={ctx.brushFilteredIds}
+        useLocalEndpoint={ctx.useLocalEndpoint}
+        fallbackLogs={ctx.logs}
       />
     )
   }

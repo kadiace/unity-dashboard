@@ -122,6 +122,7 @@ export const WidgetKindSchema = z.enum([
   "chart-progression-split",
   "chart-tool-causality",
   "chart-player-archetype",
+  "chart-error-health",
   "chart-room-heatmap",
   "chart-navigation-flow",
   "chart-slot-errors",

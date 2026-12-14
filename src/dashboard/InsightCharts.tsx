@@ -1,14 +1,23 @@
-import { ArrowCounterClockwise, EyeSlash, Funnel, Warning, X } from "@phosphor-icons/react"
-import { type PointerEvent as ReactPointerEvent, useEffect, useRef, useState } from "react"
-import type { SessionId } from "../api/schemas"
+import { ArrowCounterClockwise, Check, Copy, EyeSlash, Funnel, Warning, X } from "@phosphor-icons/react"
+import {
+  type PointerEvent as ReactPointerEvent,
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react"
+import type { LogRecord, ProjectId, SessionId } from "../api/schemas"
 import type {
   BoxPlotStats,
   DropoffAutopsyMetrics,
+  ErrorLogEntry,
   PlayerArchetypeMetrics,
   PlayerArchetypePoint,
   ProgressionSplitMetrics,
   PuzzleDetailItem,
   PuzzleDetailSummary,
+  TelemetryHealthMetrics,
   ToolCausalityMetrics,
   ToolCausalityRow,
 } from "./analytics"
@@ -969,6 +978,7 @@ export function PlayerArchetypeScatterPanel({
           onPointerMove={handlePointerMove}
           onPointerUp={handlePointerUp}
         >
+          <title>Player Archetype Scatter Plot</title>
           <rect
             x={padL}
             y={padT}
@@ -1022,12 +1032,21 @@ export function PlayerArchetypeScatterPanel({
                 ? 0.92
                 : 0.2
             return (
+              // biome-ignore lint/a11y/useSemanticElements: SVG scatter point group cannot use an HTML button element.
               <g
                 key={point.sessionId}
+                role="button"
+                tabIndex={0}
                 className="matrix-point"
                 onClick={(ev) => {
                   ev.stopPropagation()
                   setInspectedId(point.sessionId)
+                }}
+                onKeyDown={(ev) => {
+                  if (ev.key === "Enter" || ev.key === " ") {
+                    ev.preventDefault()
+                    setInspectedId(point.sessionId)
+                  }
                 }}
               >
                 <circle
@@ -1107,6 +1126,292 @@ export function PlayerArchetypeScatterPanel({
               제외
             </button>
           </span>
+        </div>
+      ) : null}
+    </div>
+  )
+}
+
+const ERROR_PAGE_SIZE = 20
+
+export function ErrorHealthPanel({
+  metrics,
+  projectId,
+  selectedVersion,
+  excludedIds,
+  brushFilteredIds,
+  useLocalEndpoint,
+  fallbackLogs,
+}: {
+  metrics: TelemetryHealthMetrics
+  projectId: ProjectId
+  selectedVersion: string
+  excludedIds: readonly SessionId[]
+  brushFilteredIds: readonly SessionId[] | null
+  useLocalEndpoint: boolean
+  fallbackLogs: readonly LogRecord[]
+}) {
+  const [selectedMessage, setSelectedMessage] = useState<string>("")
+  const [items, setItems] = useState<readonly ErrorLogEntry[]>([])
+  const [total, setTotal] = useState(0)
+  const [hasMore, setHasMore] = useState(false)
+  const [loading, setLoading] = useState(false)
+  const [copied, setCopied] = useState(false)
+  const scrollBoxRef = useRef<HTMLDivElement | null>(null)
+  const sentinelRef = useRef<HTMLDivElement | null>(null)
+  const offsetRef = useRef(0)
+  const loadingRef = useRef(false)
+  const requestGenRef = useRef(0)
+
+  const excludeKey = excludedIds.join(",")
+  const includeKey = brushFilteredIds ? brushFilteredIds.join(",") : ""
+
+  const clientErrorLogs = useMemo<readonly ErrorLogEntry[]>(() => {
+    if (useLocalEndpoint) return []
+    return fallbackLogs
+      .filter((log) => {
+        if (log.level.toLowerCase() !== "error") return false
+        if (selectedMessage && (log.message || log.event_name || "").trim() !== selectedMessage) {
+          return false
+        }
+        return true
+      })
+      .sort((a, b) => b.timestamp_utc.localeCompare(a.timestamp_utc) || b.seq - a.seq)
+      .map((log, idx) => ({
+        id: `${log.session_id}-${log.seq}-${idx}`,
+        timestamp_utc: log.timestamp_utc,
+        session_id: log.session_id,
+        scene: log.scene ?? "",
+        category: log.category,
+        seq: log.seq,
+        message: log.message || log.event_name || "(empty error)",
+        stack_trace: log.stack_trace ?? "",
+      }))
+  }, [useLocalEndpoint, fallbackLogs, selectedMessage])
+
+  const loadPage = useCallback(
+    async (reset: boolean) => {
+      if (loadingRef.current && !reset) return
+      const gen = reset ? ++requestGenRef.current : requestGenRef.current
+      const nextOffset = reset ? 0 : offsetRef.current
+
+      if (!useLocalEndpoint) {
+        const nextSlice = clientErrorLogs.slice(nextOffset, nextOffset + ERROR_PAGE_SIZE)
+        const nextLoaded = nextOffset + nextSlice.length
+        offsetRef.current = nextLoaded
+        setItems((prev) => (reset ? nextSlice : [...prev, ...nextSlice]))
+        setTotal(clientErrorLogs.length)
+        setHasMore(nextLoaded < clientErrorLogs.length)
+        return
+      }
+
+      loadingRef.current = true
+      setLoading(true)
+      try {
+        const params = new URLSearchParams({
+          project_id: projectId,
+          offset: String(nextOffset),
+          limit: String(ERROR_PAGE_SIZE),
+        })
+        if (selectedVersion) params.set("version", selectedVersion)
+        if (excludeKey) params.set("exclude", excludeKey)
+        if (includeKey) params.set("include", includeKey)
+        if (selectedMessage) params.set("message", selectedMessage)
+
+        const res = await fetch(`/local-logs/errors?${params.toString()}`, { method: "GET" })
+        if (!res.ok || gen !== requestGenRef.current) return
+        const data = (await res.json()) as {
+          total: number
+          offset: number
+          limit: number
+          has_more: boolean
+          items: ErrorLogEntry[]
+        }
+        if (gen !== requestGenRef.current) return
+        offsetRef.current = nextOffset + data.items.length
+        setItems((prev) => (reset ? data.items : [...prev, ...data.items]))
+        setTotal(data.total)
+        setHasMore(data.has_more)
+      } catch {
+        // Ignore transient fetch failures
+      } finally {
+        if (gen === requestGenRef.current) {
+          loadingRef.current = false
+          setLoading(false)
+        }
+      }
+    },
+    [
+      useLocalEndpoint,
+      clientErrorLogs,
+      projectId,
+      selectedVersion,
+      excludeKey,
+      includeKey,
+      selectedMessage,
+    ],
+  )
+
+  useEffect(() => {
+    offsetRef.current = 0
+    void loadPage(true)
+  }, [loadPage])
+
+  useEffect(() => {
+    const root = scrollBoxRef.current
+    const sentinel = sentinelRef.current
+    if (!root || !sentinel || !hasMore) return
+
+    const observer = new IntersectionObserver(
+      (entries) => {
+        if (entries.some((entry) => entry.isIntersecting)) {
+          void loadPage(false)
+        }
+      },
+      { root, rootMargin: "40px" },
+    )
+    observer.observe(sentinel)
+    return () => observer.disconnect()
+  }, [hasMore, loadPage])
+
+  const handleCopyAll = () => {
+    if (items.length === 0) return
+    const text = items
+      .map((item) => (item.stack_trace ? `${item.message}\n${item.stack_trace}` : item.message))
+      .join("\n")
+    void navigator.clipboard?.writeText(text).then(() => {
+      setCopied(true)
+      window.setTimeout(() => setCopied(false), 1600)
+    })
+  }
+
+  return (
+    <div className="analytics-stack error-health-root">
+      {/* Telemetry Health KPIs */}
+      <div className="analytics-meta-row analytics-meta-between no-select">
+        <div className="analytics-meta-row">
+          <span className="analytics-pill">
+            런타임 에러{" "}
+            <strong className={`mono${metrics.totalErrorLogs > 0 ? " text-danger" : " text-ok"}`}>
+              {metrics.totalErrorLogs}건
+            </strong>
+          </span>
+          <span className="analytics-pill">
+            영향 세션{" "}
+            <strong className={`mono${metrics.affectedSessionRate > 0 ? " text-danger" : " text-ok"}`}>
+              {metrics.affectedSessionCount}/{metrics.totalSessions} ({metrics.affectedSessionRate}%)
+            </strong>
+          </span>
+          <span className="analytics-pill">
+            미완료 퍼즐 시작{" "}
+            <strong className={`mono${metrics.unfinishedStartCount > 0 ? " text-warn" : ""}`}>
+              {metrics.unfinishedStartCount}/{metrics.totalValidStarts} ({metrics.unfinishedStartRate}%)
+            </strong>
+          </span>
+        </div>
+
+        <div className="analytics-meta-row">
+          {selectedMessage ? (
+            <button type="button" className="btn btn-sm" onClick={() => setSelectedMessage("")}>
+              <X size={12} /> 시그니처 필터 해제
+            </button>
+          ) : null}
+          <button
+            type="button"
+            className="btn btn-sm"
+            disabled={items.length === 0}
+            onClick={handleCopyAll}
+            title="현재 로드된 에러 로그 텍스트만 복사"
+          >
+            {copied ? <Check size={13} /> : <Copy size={13} />}
+            {copied ? "복사됨" : `로그 복사 (${items.length})`}
+          </button>
+        </div>
+      </div>
+
+      {/* Grouped Error Signatures */}
+      {metrics.errorSignatures.length > 0 ? (
+        <div className="error-sig-strip no-select">
+          {metrics.errorSignatures.map((sig) => {
+            const active = selectedMessage === sig.message
+            return (
+              <button
+                key={sig.message}
+                type="button"
+                className={`error-sig-pill${active ? " is-selected" : ""}`}
+                onClick={() => setSelectedMessage(active ? "" : sig.message)}
+                title="클릭하여 해당 에러 로그만 필터링"
+              >
+                <span className="badge badge-danger mono">
+                  {sig.affectedSessions}/{metrics.totalSessions} ({sig.affectedSessionRate}%)
+                </span>
+                <span className="error-sig-msg mono">{sig.message}</span>
+                <span className="error-sig-cnt mono">{sig.count}건</span>
+              </button>
+            )
+          })}
+        </div>
+      ) : null}
+
+      {/* 5-Line Default Viewport Infinite-Scroll Error Log Stream (Drag selects ONLY log text) */}
+      <div className="error-stream-shell">
+        <div className="error-stream-header no-select mono">
+          <span>발생 에러 로그 전체 (기본 5줄 · 무한 스크롤 · 드래그 시 로그 텍스트만 선택됨)</span>
+          <span>
+            표시 {items.length} / {total}건
+          </span>
+        </div>
+        {items.length === 0 && !loading ? (
+          <div className="boxplot-empty mono no-select">발생한 런타임 에러 로그가 없습니다.</div>
+        ) : (
+          <div
+            ref={scrollBoxRef}
+            className="error-stream-viewport"
+            onScroll={(e) => {
+              const el = e.currentTarget
+              if (hasMore && !loading && el.scrollHeight - el.scrollTop - el.clientHeight < 48) {
+                void loadPage(false)
+              }
+            }}
+          >
+            {items.map((entry, idx) => (
+              <div key={entry.id} className="error-stream-row">
+                <div className="error-row-meta no-select mono">
+                  <span className="error-row-idx">#{idx + 1}</span>
+                  <span className="error-row-time">{entry.timestamp_utc.slice(11, 19)}</span>
+                  <span className="error-row-sid">{entry.session_id.slice(0, 8)}</span>
+                  {entry.scene ? <span className="error-row-scene">{entry.scene}</span> : null}
+                </div>
+                <div className="error-row-log-text mono">
+                  {entry.message}
+                  {entry.stack_trace ? `\n${entry.stack_trace}` : ""}
+                </div>
+              </div>
+            ))}
+            <div ref={sentinelRef} className="error-stream-footer no-select mono">
+              {loading
+                ? "추가 에러 로그 불러오는 중..."
+                : hasMore
+                  ? "스크롤하여 더 불러오기..."
+                  : `총 ${total}건 모두 표시됨`}
+            </div>
+          </div>
+        )}
+      </div>
+
+      {/* Compact Event Category Distribution */}
+      {metrics.eventDistribution.length > 0 ? (
+        <div className="event-dist-strip no-select">
+          <div className="section-mini-title">
+            이벤트 유형 분포 (총 {metrics.totalLogs.toLocaleString()}건)
+          </div>
+          <div className="event-dist-chips mono">
+            {metrics.eventDistribution.map((ev) => (
+              <span key={ev.eventName} className="analytics-pill">
+                {ev.eventName} <strong>{ev.count.toLocaleString()}</strong> ({ev.pct}%)
+              </span>
+            ))}
+          </div>
         </div>
       ) : null}
     </div>

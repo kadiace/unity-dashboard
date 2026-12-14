@@ -18,7 +18,8 @@ export const DEFAULT_DASHBOARD_LAYOUT: DashboardLayout = {
     { id: "chart-progression-split", kind: "chart-progression-split", title: "Progression Path & Post-Unlock Split", x: 0, y: 30, w: 12, h: 6 },
     { id: "chart-room-heatmap", kind: "chart-room-heatmap", title: "Room Affordance Heatmap", x: 0, y: 36, w: 7, h: 6 },
     { id: "chart-navigation-flow", kind: "chart-navigation-flow", title: "Navigation & Map Flow", x: 7, y: 36, w: 5, h: 5 },
-    { id: "sessions-list", kind: "session-list", title: "Included Sessions", x: 0, y: 42, w: 12, h: 3 },
+    { id: "chart-error-health", kind: "chart-error-health", title: "Runtime Error & Telemetry Health", x: 0, y: 42, w: 12, h: 5 },
+    { id: "sessions-list", kind: "session-list", title: "Included Sessions", x: 0, y: 47, w: 12, h: 3 },
   ],
 }
 

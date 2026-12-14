@@ -34,7 +34,7 @@ import {
 import { createMockTelemetryDataset, MOCK_VERSION_TAG } from "../dashboard/mockTelemetry"
 import { WIDGET_CATALOG } from "../dashboard/widgets"
 
-const LOCAL_LAYOUT_KEY = "vm-dashboard-layout-v5"
+const LOCAL_LAYOUT_KEY = "vm-dashboard-layout-v6"
 
 interface UploadedDataset {
   fileNames: readonly string[]
@@ -151,6 +151,8 @@ const REMOVED_LEGACY_WIDGETS = new Set<WidgetKind>([
   "chart-puzzle-moves",
   "chart-puzzle-undos",
   "chart-puzzle-restarts",
+  "chart-slot-errors",
+  "chart-slot-events",
 ])
 
 function mergeMissingDefaultCards(saved: readonly DashboardCard[]): DashboardCard[] {
@@ -328,9 +330,14 @@ export function LogDashboardView({
     [nonExcludedSessions],
   )
 
-  // Clear scatter brush filter when switching version
+  // Clear scatter brush filter when switching version or project
+  const prevScopeRef = useRef(`${projectId}::${selectedVersion}`)
   useEffect(() => {
-    setBrushFilteredIds(null)
+    const scope = `${projectId}::${selectedVersion}`
+    if (prevScopeRef.current !== scope) {
+      prevScopeRef.current = scope
+      setBrushFilteredIds(null)
+    }
   }, [selectedVersion, projectId])
 
   // Read pre-aggregated analytics directly from Collector's local log directory (read-only)
@@ -887,8 +894,10 @@ export function LogDashboardView({
           logs: activeLogs,
           allNonExcludedLogs,
           analytics: isUploadedMode || isMockMode ? null : (localDirData?.analytics ?? null),
+          excludedIds,
           excludedCount: versionSessions.length - nonExcludedSessions.length,
           brushFilteredIds,
+          useLocalEndpoint: !isUploadedMode && !isMockMode,
           onExcludeSession: toggleExcludeSession,
           onExcludeSessions: excludeSessionsBatch,
           onSetBrushFilter: setBrushFilteredIds,

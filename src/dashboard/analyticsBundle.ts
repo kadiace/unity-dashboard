@@ -11,6 +11,7 @@ import {
   computePuzzleMatrix,
   computeReentryNoise,
   computeRoomHeatmaps,
+  computeTelemetryHealth,
   computeToolCausality,
   type DropoffAutopsyMetrics,
   type FunnelBoxPlotItem,
@@ -23,6 +24,7 @@ import {
   type PuzzleMatrixPoint,
   type ReentryNoiseMetrics,
   type RoomHeatmapData,
+  type TelemetryHealthMetrics,
   type ToolCausalityMetrics,
 } from "./analytics"
 
@@ -37,6 +39,7 @@ export interface DashboardAnalyticsBundle {
   progressionSplit: ProgressionSplitMetrics
   toolCausality: ToolCausalityMetrics
   playerArchetypes: PlayerArchetypeMetrics
+  telemetryHealth: TelemetryHealthMetrics
   roomHeatmaps: readonly RoomHeatmapData[]
   navigationFlow: NavigationFlowMetrics
   totalLogs: number
@@ -62,6 +65,7 @@ export function computeAnalyticsBundle(
       allVersionLogs ?? logs,
       allVersionSessions ?? sessions,
     ),
+    telemetryHealth: computeTelemetryHealth(logs, sessions),
     roomHeatmaps: computeRoomHeatmaps(logs),
     navigationFlow: computeNavigationFlow(logs),
     totalLogs: logs.length,

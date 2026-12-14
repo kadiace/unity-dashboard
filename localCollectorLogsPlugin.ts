@@ -274,6 +274,50 @@ export function localCollectorLogsPlugin(): Plugin {
         return
       }
 
+      if (pathname === "/local-logs/errors") {
+        const { logs } = readLogsFromDirectoryReadOnly(projectId, version || undefined)
+        const offsetRaw = Number(parsedUrl.searchParams.get("offset") ?? "0")
+        const limitRaw = Number(parsedUrl.searchParams.get("limit") ?? "30")
+        const messageFilter = parsedUrl.searchParams.get("message") ?? ""
+        const offset = Number.isFinite(offsetRaw) && offsetRaw >= 0 ? Math.floor(offsetRaw) : 0
+        const limit =
+          Number.isFinite(limitRaw) && limitRaw > 0 ? Math.min(200, Math.floor(limitRaw)) : 30
+
+        const errorLogs = logs
+          .filter((log) => {
+            if (log.level.toLowerCase() !== "error") return false
+            if (excludedIds.has(log.session_id)) return false
+            if (includedFilterSet && !includedFilterSet.has(log.session_id)) return false
+            if (messageFilter && (log.message || log.event_name || "").trim() !== messageFilter) {
+              return false
+            }
+            return true
+          })
+          .sort(
+            (a, b) => b.timestamp_utc.localeCompare(a.timestamp_utc) || b.seq - a.seq,
+          )
+
+        const slice = errorLogs.slice(offset, offset + limit).map((log, idx) => ({
+          id: `${log.session_id}-${log.seq}-${offset + idx}`,
+          timestamp_utc: log.timestamp_utc,
+          session_id: log.session_id,
+          scene: log.scene ?? "",
+          category: log.category,
+          seq: log.seq,
+          message: log.message || log.event_name || "(empty error)",
+          stack_trace: log.stack_trace ?? "",
+        }))
+
+        sendJson(response, 200, {
+          total: errorLogs.length,
+          offset,
+          limit,
+          has_more: offset + slice.length < errorLogs.length,
+          items: slice,
+        })
+        return
+      }
+
       if (pathname === "/local-logs/download") {
         const { logs } = readLogsFromDirectoryReadOnly(projectId, version || undefined)
         const filtered = logs.filter((log) => {

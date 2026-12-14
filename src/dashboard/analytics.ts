@@ -2210,3 +2210,117 @@ export function computePlayerArchetypes(
     points,
   }
 }
+
+export interface ErrorSignatureStat {
+  message: string
+  count: number
+  affectedSessions: number
+  affectedSessionRate: number
+}
+
+export interface EventDistItem {
+  eventName: string
+  count: number
+  pct: number
+}
+
+export interface ErrorLogEntry {
+  id: string
+  timestamp_utc: string
+  session_id: string
+  scene: string
+  category: string
+  seq: number
+  message: string
+  stack_trace: string
+}
+
+export interface TelemetryHealthMetrics {
+  totalLogs: number
+  totalSessions: number
+  totalErrorLogs: number
+  affectedSessionCount: number
+  affectedSessionRate: number
+  unfinishedStartCount: number
+  totalValidStarts: number
+  unfinishedStartRate: number
+  errorSignatures: readonly ErrorSignatureStat[]
+  eventDistribution: readonly EventDistItem[]
+}
+
+export function computeTelemetryHealth(
+  logs: readonly LogRecord[],
+  sessions: readonly Session[],
+): TelemetryHealthMetrics {
+  const sessionIds = new Set<string>([
+    ...sessions.map((s) => s.session_id),
+    ...logs.map((l) => l.session_id),
+  ])
+  const totalSessions = sessionIds.size
+  const totalLogs = logs.length
+
+  const sigMap = new Map<string, { count: number; sessions: Set<string> }>()
+  const affectedSessions = new Set<string>()
+  const eventCounts = new Map<string, number>()
+  let totalErrorLogs = 0
+
+  for (const log of logs) {
+    const evKey = log.event_name ? log.event_name : `(${log.kind})`
+    eventCounts.set(evKey, (eventCounts.get(evKey) ?? 0) + 1)
+
+    if (log.level.toLowerCase() === "error") {
+      totalErrorLogs++
+      affectedSessions.add(log.session_id)
+      const msg = (log.message || log.event_name || "(empty error)").trim()
+      let entry = sigMap.get(msg)
+      if (!entry) {
+        entry = { count: 0, sessions: new Set<string>() }
+        sigMap.set(msg, entry)
+      }
+      entry.count++
+      entry.sessions.add(log.session_id)
+    }
+  }
+
+  let unfinishedStartCount = 0
+  let totalValidStarts = 0
+  for (const att of extractPuzzleAttempts(logs)) {
+    if (att.isShortNoise) continue
+    totalValidStarts++
+    if (att.outcome === "unfinished") unfinishedStartCount++
+  }
+
+  const errorSignatures: ErrorSignatureStat[] = Array.from(sigMap.entries())
+    .map(([message, info]) => ({
+      message,
+      count: info.count,
+      affectedSessions: info.sessions.size,
+      affectedSessionRate:
+        totalSessions > 0 ? Math.round((info.sessions.size / totalSessions) * 100) : 0,
+    }))
+    .sort((a, b) => b.count - a.count)
+
+  const eventDistribution: EventDistItem[] = Array.from(eventCounts.entries())
+    .map(([eventName, count]) => ({
+      eventName,
+      count,
+      pct: totalLogs > 0 ? Number(((count / totalLogs) * 100).toFixed(1)) : 0,
+    }))
+    .sort((a, b) => b.count - a.count)
+    .slice(0, 8)
+
+  return {
+    totalLogs,
+    totalSessions,
+    totalErrorLogs,
+    affectedSessionCount: affectedSessions.size,
+    affectedSessionRate:
+      totalSessions > 0 ? Math.round((affectedSessions.size / totalSessions) * 100) : 0,
+    unfinishedStartCount,
+    totalValidStarts,
+    unfinishedStartRate:
+      totalValidStarts > 0 ? Number(((unfinishedStartCount / totalValidStarts) * 100).toFixed(1)) : 0,
+    errorSignatures,
+    eventDistribution,
+  }
+}
