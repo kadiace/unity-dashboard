@@ -1,12 +1,16 @@
-import { EyeSlash, Warning } from "@phosphor-icons/react"
-import { useEffect, useState } from "react"
+import { ArrowCounterClockwise, EyeSlash, Funnel, Warning, X } from "@phosphor-icons/react"
+import { type PointerEvent as ReactPointerEvent, useEffect, useRef, useState } from "react"
 import type { SessionId } from "../api/schemas"
 import type {
   BoxPlotStats,
   DropoffAutopsyMetrics,
+  PlayerArchetypeMetrics,
+  PlayerArchetypePoint,
   ProgressionSplitMetrics,
   PuzzleDetailItem,
   PuzzleDetailSummary,
+  ToolCausalityMetrics,
+  ToolCausalityRow,
 } from "./analytics"
 
 function formatDuration(seconds: number): string {
@@ -526,6 +530,585 @@ export function ProgressionSplitPanel({ metrics }: { metrics: ProgressionSplitMe
           </div>
         </div>
       </div>
+    </div>
+  )
+}
+
+type GimmickTab = "all" | "silex" | "talio" | "mirror"
+
+function renderCausalityTable(rows: readonly ToolCausalityRow[], showToolBadge: boolean) {
+  if (rows.length === 0) {
+    return <div className="boxplot-empty mono">해당 도구 오조작/사용 데이터 없음</div>
+  }
+  return (
+    <div className="analytics-table-wrap">
+      <table className="analytics-table mono">
+        <thead>
+          <tr>
+            {showToolBadge ? <th>도구</th> : null}
+            <th>퍼즐</th>
+            <th>1단계 선택 조각</th>
+            <th>1차 선택</th>
+            <th>2차 성공</th>
+            <th>동일 조각 재클릭</th>
+            <th>타 영역/조각 무효</th>
+            <th>1차 무효</th>
+            <th>취소</th>
+            <th>실패율</th>
+          </tr>
+        </thead>
+        <tbody>
+          {rows.map((r) => {
+            const totalFail = r.invalid1st + r.samePieceInvalid2nd + r.otherInvalid2nd
+            return (
+              <tr key={`${r.tool}-${r.puzzleId}-${r.firstPiece}`}>
+                {showToolBadge ? (
+                  <td>
+                    <span className={`badge ${r.tool === "silex" ? "badge-warn" : "badge-ok"}`}>
+                      {r.tool === "silex" ? "Silex" : "Talio"}
+                    </span>
+                  </td>
+                ) : null}
+                <td>{r.puzzleId}</td>
+                <td>
+                  <strong>{r.firstPiece}</strong>
+                </td>
+                <td>{r.picks1st}</td>
+                <td className="text-ok">{r.valid2nd}</td>
+                <td className={r.samePieceInvalid2nd > 0 ? "text-danger" : ""}>{r.samePieceInvalid2nd}</td>
+                <td className={r.otherInvalid2nd > 0 ? "text-danger" : ""}>{r.otherInvalid2nd}</td>
+                <td className={r.invalid1st > 0 ? "text-warn" : ""}>{r.invalid1st}</td>
+                <td>{r.cancels}</td>
+                <td className={totalFail > 0 && r.failRate >= 50 ? "text-danger" : ""}>{r.failRate}%</td>
+              </tr>
+            )
+          })}
+        </tbody>
+      </table>
+    </div>
+  )
+}
+
+export function ToolCausalityPanel({ metrics }: { metrics: ToolCausalityMetrics }) {
+  const [tab, setTab] = useState<GimmickTab>("all")
+
+  const hasAny =
+    metrics.silexRows.length > 0 ||
+    metrics.talioRows.length > 0 ||
+    metrics.mirrorRows.length > 0
+
+  if (!hasAny) {
+    return (
+      <div className="chart-slot">
+        <span className="chart-slot-title">No special gimmick telemetry yet</span>
+        <span className="chart-slot-sub">Silex, Talio, and Mirror gimmick interactions will appear here.</span>
+      </div>
+    )
+  }
+
+  const visibleSummaries =
+    tab === "all"
+      ? metrics.toolSummaries
+      : tab === "silex" || tab === "talio"
+        ? metrics.toolSummaries.filter((s) => s.tool === tab)
+        : []
+
+  const visibleRows =
+    tab === "all"
+      ? [...metrics.silexRows, ...metrics.talioRows]
+      : tab === "silex"
+        ? metrics.silexRows
+        : tab === "talio"
+          ? metrics.talioRows
+          : []
+
+  return (
+    <div className="analytics-stack">
+      <div className="analytics-meta-row analytics-meta-between">
+        <div className="gimmick-tab-bar" role="tablist" aria-label="Special gimmick filter">
+          {(
+            [
+              ["all", "전체 기믹"],
+              ["silex", `실렉스 Silex (${metrics.silexRows.length})`],
+              ["talio", `탈리오 Talio (${metrics.talioRows.length})`],
+              ["mirror", `거울 Mirror (${metrics.mirrorRows.length})`],
+            ] as const
+          ).map(([id, label]) => (
+            <button
+              key={id}
+              type="button"
+              role="tab"
+              aria-selected={tab === id}
+              className={`btn btn-sm${tab === id ? " btn-primary" : ""}`}
+              onClick={() => setTab(id)}
+            >
+              {label}
+            </button>
+          ))}
+        </div>
+
+        <div className="analytics-meta-row">
+          {visibleSummaries
+            .filter((s) => s.maxInvalidBurst >= 3)
+            .slice(0, 4)
+            .map((s) => (
+              <span key={`${s.tool}-${s.puzzleId}`} className="badge badge-danger mono">
+                <Warning size={12} /> {s.tool}:{s.puzzleId} 최대 {s.maxInvalidBurst}연속 오클릭
+              </span>
+            ))}
+        </div>
+      </div>
+
+      {visibleSummaries.length > 0 ? (
+        <div className="gimmick-summary-grid">
+          {visibleSummaries.map((s) => (
+            <div key={`${s.tool}-${s.puzzleId}`} className="gimmick-mini-card mono">
+              <div className="gimmick-mini-top">
+                <strong>
+                  {s.tool === "silex" ? "Silex" : "Talio"} · {s.puzzleId}
+                </strong>
+                {s.maxInvalidBurst >= 3 ? (
+                  <span className="text-danger">Burst {s.maxInvalidBurst}연속</span>
+                ) : null}
+              </div>
+              <div className="gimmick-mini-nums">
+                <span>성공 {s.validExecs}</span>
+                <span className={s.totalInvalids > 0 ? "text-danger" : ""}>무효 {s.totalInvalids}</span>
+                <span>취소 {s.cancels}</span>
+                <span>소진클릭 {s.depleted}</span>
+              </div>
+            </div>
+          ))}
+        </div>
+      ) : null}
+
+      {tab !== "mirror" ? renderCausalityTable(visibleRows, tab === "all") : null}
+
+      {(tab === "all" || tab === "mirror") && metrics.mirrorRows.length > 0 ? (
+        <div className="puzzle-detail-card" style={{ marginTop: 4 }}>
+          <div className="section-mini-title">거울(Mirror) 기믹 — 배치 비중 &amp; 브루트포스 지표</div>
+          <div className="analytics-table-wrap">
+            <table className="analytics-table mono">
+              <thead>
+                <tr>
+                  <th>퍼즐</th>
+                  <th>거울 배치</th>
+                  <th>조각 배치</th>
+                  <th>거울 비중</th>
+                  <th>평균 수</th>
+                  <th>평균 사고</th>
+                  <th>Undo=0 비율</th>
+                </tr>
+              </thead>
+              <tbody>
+                {metrics.mirrorRows.map((m) => (
+                  <tr key={m.puzzleId}>
+                    <td>
+                      <strong>{m.puzzleId}</strong>
+                    </td>
+                    <td>{m.mirrorPlaces}</td>
+                    <td>{m.piecePlaces}</td>
+                    <td>{m.mirrorSharePct}%</td>
+                    <td>{m.avgMoves}수</td>
+                    <td>{m.avgThinkSec}s</td>
+                    <td className={m.undoZeroRate >= 80 && m.avgMoves >= 25 ? "text-warn" : ""}>
+                      {m.undoZeroRate}%
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      ) : null}
+    </div>
+  )
+}
+
+type ArchetypeAxisMode = "undo_restart" | "speed_misops"
+type BrushActionMode = "filter" | "exclude"
+
+const ARCHETYPE_COLORS: Record<PlayerArchetypePoint["archetype"], string> = {
+  precision: "#22c55e",
+  undo_explorer: "#3b82f6",
+  restart_resetter: "#f59e0b",
+  trial_struggler: "#ef4444",
+}
+
+export function PlayerArchetypeScatterPanel({
+  metrics,
+  brushFilteredIds,
+  excludedCount,
+  onSetBrushFilter,
+  onExcludeSessions,
+  onClearBrushFilter,
+  onClearExcluded,
+  onResetAllFilters,
+}: {
+  metrics: PlayerArchetypeMetrics
+  brushFilteredIds: readonly SessionId[] | null
+  excludedCount: number
+  onSetBrushFilter: (ids: readonly SessionId[] | null) => void
+  onExcludeSessions: (ids: readonly SessionId[]) => void
+  onClearBrushFilter: () => void
+  onClearExcluded: () => void
+  onResetAllFilters: () => void
+}) {
+  const [axisMode, setAxisMode] = useState<ArchetypeAxisMode>("undo_restart")
+  const [dragMode, setDragMode] = useState<BrushActionMode>("filter")
+  const [inspectedId, setInspectedId] = useState<string | null>(null)
+  const [dragBox, setDragBox] = useState<{
+    startX: number
+    startY: number
+    curX: number
+    curY: number
+  } | null>(null)
+  const svgRef = useRef<SVGSVGElement | null>(null)
+
+  if (metrics.points.length === 0) {
+    return (
+      <div className="chart-slot">
+        <span className="chart-slot-title">No session archetype data yet</span>
+        <span className="chart-slot-sub">Drag across points to filter or exclude matching sessions globally.</span>
+      </div>
+    )
+  }
+
+  const W = 560
+  const H = 260
+  const padL = 48
+  const padR = 20
+  const padT = 22
+  const padB = 34
+  const plotW = W - padL - padR
+  const plotH = H - padT - padB
+
+  const getX = (p: PlayerArchetypePoint) =>
+    axisMode === "undo_restart" ? p.undos : p.avgSecPerClear
+  const getY = (p: PlayerArchetypePoint) =>
+    axisMode === "undo_restart" ? p.restarts : p.misops
+
+  const maxX = Math.max(10, ...metrics.points.map(getX)) * 1.1
+  const maxY = Math.max(5, ...metrics.points.map(getY)) * 1.15
+  const medX = axisMode === "undo_restart" ? metrics.medianUndos : metrics.medianSecPerClear
+  const medY = axisMode === "undo_restart" ? metrics.medianRestarts : metrics.medianMisops
+
+  const toSvgX = (val: number) => padL + (val / maxX) * plotW
+  const toSvgY = (val: number) => padT + plotH - (val / maxY) * plotH
+
+  const filterSet = brushFilteredIds ? new Set<string>(brushFilteredIds) : null
+
+  const positioned = metrics.points.map((p) => ({
+    point: p,
+    cx: toSvgX(getX(p)),
+    cy: toSvgY(getY(p)),
+  }))
+
+  const clientToSvg = (e: ReactPointerEvent<SVGSVGElement>) => {
+    const svg = svgRef.current
+    if (!svg) return { x: 0, y: 0 }
+    const rect = svg.getBoundingClientRect()
+    const x = ((e.clientX - rect.left) / Math.max(1, rect.width)) * W
+    const y = ((e.clientY - rect.top) / Math.max(1, rect.height)) * H
+    return { x, y }
+  }
+
+  const boxRect = dragBox
+    ? {
+        x1: Math.min(dragBox.startX, dragBox.curX),
+        x2: Math.max(dragBox.startX, dragBox.curX),
+        y1: Math.min(dragBox.startY, dragBox.curY),
+        y2: Math.max(dragBox.startY, dragBox.curY),
+      }
+    : null
+
+  const liveCapturedIds: SessionId[] = boxRect
+    ? positioned
+        .filter((item) => item.cx >= boxRect.x1 && item.cx <= boxRect.x2 && item.cy >= boxRect.y1 && item.cy <= boxRect.y2)
+        .map((item) => item.point.sessionId as SessionId)
+    : []
+  const liveCapturedSet = new Set<string>(liveCapturedIds)
+
+  const handlePointerDown = (e: ReactPointerEvent<SVGSVGElement>) => {
+    if (e.button !== 0) return
+    e.stopPropagation()
+    const pos = clientToSvg(e)
+    e.currentTarget.setPointerCapture(e.pointerId)
+    setDragBox({ startX: pos.x, startY: pos.y, curX: pos.x, curY: pos.y })
+  }
+
+  const handlePointerMove = (e: ReactPointerEvent<SVGSVGElement>) => {
+    if (!dragBox) return
+    e.stopPropagation()
+    const pos = clientToSvg(e)
+    setDragBox((prev) => (prev ? { ...prev, curX: pos.x, curY: pos.y } : null))
+  }
+
+  const handlePointerUp = (e: ReactPointerEvent<SVGSVGElement>) => {
+    if (!dragBox) return
+    e.stopPropagation()
+    if (e.currentTarget.hasPointerCapture(e.pointerId)) {
+      e.currentTarget.releasePointerCapture(e.pointerId)
+    }
+    const dx = Math.abs(dragBox.curX - dragBox.startX)
+    const dy = Math.abs(dragBox.curY - dragBox.startY)
+    const captured = liveCapturedIds
+    setDragBox(null)
+
+    if (dx < 6 && dy < 6) return
+    if (captured.length === 0) return
+
+    if (dragMode === "filter") {
+      onSetBrushFilter(captured)
+    } else {
+      onExcludeSessions(captured)
+    }
+  }
+
+  const counts = {
+    precision: metrics.points.filter((p) => p.archetype === "precision").length,
+    undo_explorer: metrics.points.filter((p) => p.archetype === "undo_explorer").length,
+    restart_resetter: metrics.points.filter((p) => p.archetype === "restart_resetter").length,
+    trial_struggler: metrics.points.filter((p) => p.archetype === "trial_struggler").length,
+  }
+
+  const inspected = inspectedId
+    ? metrics.points.find((p) => p.sessionId === inspectedId) ?? null
+    : null
+
+  return (
+    <div className="analytics-stack">
+      <div className="analytics-meta-row analytics-meta-between">
+        <div className="analytics-meta-row">
+          <div className="gimmick-tab-bar">
+            <button
+              type="button"
+              className={`btn btn-sm${axisMode === "undo_restart" ? " btn-primary" : ""}`}
+              onClick={() => setAxisMode("undo_restart")}
+            >
+              Undo vs Restart
+            </button>
+            <button
+              type="button"
+              className={`btn btn-sm${axisMode === "speed_misops" ? " btn-primary" : ""}`}
+              onClick={() => setAxisMode("speed_misops")}
+            >
+              클리어속도 vs 오조작
+            </button>
+          </div>
+
+          <div className="gimmick-tab-bar">
+            <button
+              type="button"
+              className={`btn btn-sm${dragMode === "filter" ? " btn-primary" : ""}`}
+              onClick={() => setDragMode("filter")}
+              title="드래그한 영역의 세션만 전체 대시보드에서 필터링"
+            >
+              <Funnel size={13} /> 드래그: 필터
+            </button>
+            <button
+              type="button"
+              className={`btn btn-sm${dragMode === "exclude" ? " btn-danger-soft" : ""}`}
+              onClick={() => setDragMode("exclude")}
+              title="드래그한 영역의 세션을 즉시 Exclude"
+            >
+              <EyeSlash size={13} /> 드래그: 제외
+            </button>
+          </div>
+        </div>
+
+        <div className="analytics-meta-row">
+          {brushFilteredIds !== null ? (
+            <>
+              <span className="badge badge-ok mono">필터 적용중 {brushFilteredIds.length}명</span>
+              <button
+                type="button"
+                className="btn btn-sm"
+                onClick={() => {
+                  onExcludeSessions(brushFilteredIds)
+                  onClearBrushFilter()
+                }}
+                title="현재 필터링된 세션들을 Exclude로 넘기고 필터 해제"
+              >
+                <EyeSlash size={13} /> 선택 제외
+              </button>
+              <button type="button" className="btn btn-sm" onClick={onClearBrushFilter}>
+                <X size={13} /> 필터 초기화
+              </button>
+            </>
+          ) : null}
+          {excludedCount > 0 ? (
+            <button type="button" className="btn btn-sm" onClick={onClearExcluded}>
+              제외 초기화 ({excludedCount})
+            </button>
+          ) : null}
+          {brushFilteredIds !== null || excludedCount > 0 ? (
+            <button type="button" className="btn btn-sm btn-ghost" onClick={onResetAllFilters}>
+              <ArrowCounterClockwise size={13} /> 전체 초기화
+            </button>
+          ) : null}
+        </div>
+      </div>
+
+      <div className="chart-legend-inline">
+        <span className="legend-chip legend-chip-ok">정밀 추론형 ({counts.precision})</span>
+        <span className="legend-chip legend-chip-accent">Undo 탐색형 ({counts.undo_explorer})</span>
+        <span className="legend-chip legend-chip-amber">Restart 리셋형 ({counts.restart_resetter})</span>
+        <span className="legend-chip legend-chip-danger">시행착오 고전형 ({counts.trial_struggler})</span>
+        <span className="mono" style={{ marginLeft: "auto", fontSize: 10.5 }}>
+          드래그로 즉시 {dragMode === "filter" ? "필터링" : "제외"} · 점 클릭으로 상세 확인
+        </span>
+      </div>
+
+      <div className="archetype-svg-wrap">
+        <svg
+          ref={svgRef}
+          viewBox={`0 0 ${W} ${H}`}
+          className="archetype-svg"
+          onPointerDown={handlePointerDown}
+          onPointerMove={handlePointerMove}
+          onPointerUp={handlePointerUp}
+        >
+          <rect
+            x={padL}
+            y={padT}
+            width={plotW}
+            height={plotH}
+            fill="var(--bg-subtle)"
+            stroke="var(--border-subtle)"
+            rx={6}
+          />
+
+          <line
+            x1={toSvgX(medX)}
+            x2={toSvgX(medX)}
+            y1={padT}
+            y2={padT + plotH}
+            stroke="var(--border-strong)"
+            strokeDasharray="4 4"
+          />
+          <line
+            x1={padL}
+            x2={padL + plotW}
+            y1={toSvgY(medY)}
+            y2={toSvgY(medY)}
+            stroke="var(--border-strong)"
+            strokeDasharray="4 4"
+          />
+
+          <text x={padL + 8} y={padT + 13} className="matrix-quad-label">
+            {axisMode === "undo_restart" ? "Restart 리셋형" : "고오조작·빠름"}
+          </text>
+          <text x={padL + plotW - 8} y={padT + 13} textAnchor="end" className="matrix-quad-label matrix-quad-danger">
+            {axisMode === "undo_restart" ? "시행착오 고전형" : "고오조작·지연"}
+          </text>
+          <text x={padL + 8} y={padT + plotH - 6} className="matrix-quad-label">
+            {axisMode === "undo_restart" ? "정밀 추론형" : "저오조작·빠름"}
+          </text>
+          <text x={padL + plotW - 8} y={padT + plotH - 6} textAnchor="end" className="matrix-quad-label">
+            {axisMode === "undo_restart" ? "Undo 탐색형" : "저오조작·지연"}
+          </text>
+
+          {positioned.map(({ point, cx, cy }) => {
+            const inFilter = filterSet === null || filterSet.has(point.sessionId)
+            const inLiveDrag = dragBox !== null && liveCapturedSet.has(point.sessionId)
+            const isInspected = inspectedId === point.sessionId
+            const fill = ARCHETYPE_COLORS[point.archetype]
+            const opacity = dragBox
+              ? inLiveDrag
+                ? 1
+                : 0.25
+              : inFilter
+                ? 0.92
+                : 0.2
+            return (
+              <g
+                key={point.sessionId}
+                className="matrix-point"
+                onClick={(ev) => {
+                  ev.stopPropagation()
+                  setInspectedId(point.sessionId)
+                }}
+              >
+                <circle
+                  cx={cx}
+                  cy={cy}
+                  r={isInspected || inLiveDrag ? 7.5 : point.reachedDemoEnd ? 5.5 : 6}
+                  fill={fill}
+                  fillOpacity={opacity}
+                  stroke={isInspected ? "var(--text-primary)" : point.reachedDemoEnd ? "#ffffff" : "#ef4444"}
+                  strokeWidth={isInspected ? 2.2 : point.reachedDemoEnd ? 1.2 : 1.8}
+                />
+                {inLiveDrag || isInspected ? (
+                  <text x={cx + 8} y={cy + 3} className="matrix-point-label mono">
+                    {point.sessionId.slice(0, 6)}
+                  </text>
+                ) : null}
+              </g>
+            )
+          })}
+
+          {boxRect ? (
+            <rect
+              x={boxRect.x1}
+              y={boxRect.y1}
+              width={Math.max(1, boxRect.x2 - boxRect.x1)}
+              height={Math.max(1, boxRect.y2 - boxRect.y1)}
+              fill={dragMode === "filter" ? "rgba(59, 91, 219, 0.16)" : "rgba(220, 38, 38, 0.16)"}
+              stroke={dragMode === "filter" ? "var(--accent)" : "var(--danger)"}
+              strokeWidth={1.5}
+              strokeDasharray="4 2"
+            />
+          ) : null}
+
+          <text x={padL + plotW / 2} y={H - 8} textAnchor="middle" className="matrix-axis-label">
+            {axisMode === "undo_restart"
+              ? `총 Undo 횟수 (중앙값 ${medX}) →`
+              : `클리어당 평균 시간 sec (중앙값 ${medX}s) →`}
+          </text>
+          <text
+            x={14}
+            y={padT + plotH / 2}
+            textAnchor="middle"
+            transform={`rotate(-90 14 ${padT + plotH / 2})`}
+            className="matrix-axis-label"
+          >
+            {axisMode === "undo_restart" ? `Restart (중앙 ${medY})` : `오조작 (중앙 ${medY})`}
+          </text>
+        </svg>
+      </div>
+
+      {inspected ? (
+        <div className="matrix-detail-bar mono">
+          <span className="matrix-detail-name">{inspected.sessionId.slice(0, 12)}</span>
+          <span>PC {inspected.clientId}</span>
+          <span>{inspected.archetypeLabel}</span>
+          <span>클리어 {inspected.clears}</span>
+          <span>Undo {inspected.undos}</span>
+          <span>Restart {inspected.restarts}</span>
+          <span>오조작 {inspected.misops}</span>
+          <span>{inspected.avgSecPerClear}s/클리어</span>
+          <span style={{ marginLeft: "auto", display: "inline-flex", gap: 6 }}>
+            <button
+              type="button"
+              className="btn btn-sm"
+              onClick={() => onSetBrushFilter([inspected.sessionId as SessionId])}
+            >
+              이 세션만 보기
+            </button>
+            <button
+              type="button"
+              className="btn btn-sm"
+              onClick={() => {
+                onExcludeSessions([inspected.sessionId as SessionId])
+                setInspectedId(null)
+              }}
+            >
+              제외
+            </button>
+          </span>
+        </div>
+      ) : null}
     </div>
   )
 }

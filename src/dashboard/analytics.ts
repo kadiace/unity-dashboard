@@ -1801,3 +1801,412 @@ export function computeProgressionSplit(
     clientSplits,
   }
 }
+
+export type SpecialToolKind = "silex" | "talio"
+
+export interface ToolCausalityRow {
+  tool: SpecialToolKind
+  puzzleId: string
+  firstPiece: string
+  picks1st: number
+  invalid1st: number
+  valid2nd: number
+  samePieceInvalid2nd: number
+  otherInvalid2nd: number
+  cancels: number
+  failRate: number
+}
+
+export interface ToolPuzzleSummary {
+  tool: SpecialToolKind
+  puzzleId: string
+  clicks: number
+  validExecs: number
+  totalInvalids: number
+  cancels: number
+  depleted: number
+  maxInvalidBurst: number
+  maxBurstSessionId: string
+}
+
+export interface MirrorGimmickRow {
+  puzzleId: string
+  mirrorPlaces: number
+  piecePlaces: number
+  mirrorSharePct: number
+  validClears: number
+  undoZeroRate: number
+  avgMoves: number
+  avgThinkSec: number
+}
+
+export interface ToolCausalityMetrics {
+  silexRows: readonly ToolCausalityRow[]
+  talioRows: readonly ToolCausalityRow[]
+  toolSummaries: readonly ToolPuzzleSummary[]
+  mirrorRows: readonly MirrorGimmickRow[]
+}
+
+export function computeToolCausality(logs: readonly LogRecord[]): ToolCausalityMetrics {
+  const attempts = extractPuzzleAttempts(logs)
+
+  const rowMap = new Map<string, ToolCausalityRow>()
+  const getRow = (tool: SpecialToolKind, puzzleId: string, firstPiece: string): ToolCausalityRow => {
+    const key = `${tool}|${puzzleId}|${firstPiece}`
+    let r = rowMap.get(key)
+    if (!r) {
+      r = {
+        tool,
+        puzzleId,
+        firstPiece,
+        picks1st: 0,
+        invalid1st: 0,
+        valid2nd: 0,
+        samePieceInvalid2nd: 0,
+        otherInvalid2nd: 0,
+        cancels: 0,
+        failRate: 0,
+      }
+      rowMap.set(key, r)
+    }
+    return r
+  }
+
+  const sumMap = new Map<string, ToolPuzzleSummary>()
+  const getSum = (tool: SpecialToolKind, puzzleId: string): ToolPuzzleSummary => {
+    const key = `${tool}|${puzzleId}`
+    let s = sumMap.get(key)
+    if (!s) {
+      s = {
+        tool,
+        puzzleId,
+        clicks: 0,
+        validExecs: 0,
+        totalInvalids: 0,
+        cancels: 0,
+        depleted: 0,
+        maxInvalidBurst: 0,
+        maxBurstSessionId: "",
+      }
+      sumMap.set(key, s)
+    }
+    return s
+  }
+
+  interface MirrorAcc {
+    mirrorPlaces: number
+    piecePlaces: number
+    validClears: number
+    zeroUndoClears: number
+    moveSum: number
+    thinkSum: number
+    thinkCount: number
+  }
+  const mirrorMap = new Map<string, MirrorAcc>()
+  const getMirror = (puzzleId: string): MirrorAcc => {
+    let m = mirrorMap.get(puzzleId)
+    if (!m) {
+      m = {
+        mirrorPlaces: 0,
+        piecePlaces: 0,
+        validClears: 0,
+        zeroUndoClears: 0,
+        moveSum: 0,
+        thinkSum: 0,
+        thinkCount: 0,
+      }
+      mirrorMap.set(puzzleId, m)
+    }
+    return m
+  }
+
+  for (const attempt of attempts) {
+    if (attempt.isShortNoise) continue
+    const pid = attempt.puzzleId
+
+    let silex1st: string | null = null
+    let silexBurst = 0
+    let talio1st: string | null = null
+    let talioBurst = 0
+    let hasMirrorInput = false
+    let mirrorPlacesInAttempt = 0
+    let piecePlacesInAttempt = 0
+
+    for (const inp of attempt.inputs) {
+      const d = asRecord(inp.data_json)
+      if (!d) continue
+      const act = getString(d, "action_type")
+      const target = getString(d, "target_id")
+
+      if (act === "mirror_place") {
+        hasMirrorInput = true
+        mirrorPlacesInAttempt++
+      } else if (act === "piece_place") {
+        piecePlacesInAttempt++
+      }
+
+      // Silex sequence tracking
+      if (act === "silex_click") {
+        getSum("silex", pid).clicks++
+        silex1st = null
+        silexBurst = 0
+      } else if (act === "silex_1st_piece_click") {
+        silex1st = target || "piece"
+        silexBurst = 0
+        getRow("silex", pid, silex1st).picks1st++
+      } else if (act === "silex_1st_piece_invalid") {
+        const piece = target || "piece"
+        getRow("silex", pid, piece).invalid1st++
+        const s = getSum("silex", pid)
+        s.totalInvalids++
+      } else if (act === "silex_2nd_piece_click") {
+        const s = getSum("silex", pid)
+        s.validExecs++
+        if (silex1st) getRow("silex", pid, silex1st).valid2nd++
+        silex1st = null
+        silexBurst = 0
+      } else if (act === "silex_2nd_piece_invalid") {
+        const s = getSum("silex", pid)
+        s.totalInvalids++
+        silexBurst++
+        if (silexBurst > s.maxInvalidBurst) {
+          s.maxInvalidBurst = silexBurst
+          s.maxBurstSessionId = attempt.sessionId
+        }
+        const rowKeyPiece = silex1st ?? (target && target !== "none" ? target : "unknown")
+        const row = getRow("silex", pid, rowKeyPiece)
+        if (silex1st && target === silex1st) row.samePieceInvalid2nd++
+        else row.otherInvalid2nd++
+      } else if (act === "silex_cancel") {
+        getSum("silex", pid).cancels++
+        if (silex1st) getRow("silex", pid, silex1st).cancels++
+        silex1st = null
+        silexBurst = 0
+      } else if (act === "silex_depleted") {
+        getSum("silex", pid).depleted++
+      }
+
+      // Talio sequence tracking
+      if (act === "talio_click") {
+        getSum("talio", pid).clicks++
+        talio1st = null
+        talioBurst = 0
+      } else if (act === "talio_1st_piece_click") {
+        talio1st = target || "piece"
+        talioBurst = 0
+        getRow("talio", pid, talio1st).picks1st++
+      } else if (act === "talio_1st_piece_invalid") {
+        const piece = target || "piece"
+        getRow("talio", pid, piece).invalid1st++
+        const s = getSum("talio", pid)
+        s.totalInvalids++
+        talioBurst++
+        if (talioBurst > s.maxInvalidBurst) {
+          s.maxInvalidBurst = talioBurst
+          s.maxBurstSessionId = attempt.sessionId
+        }
+      } else if (act === "talio_2nd_piece_click") {
+        getSum("talio", pid).validExecs++
+        if (talio1st) getRow("talio", pid, talio1st).valid2nd++
+        talio1st = null
+        talioBurst = 0
+      } else if (act === "talio_2nd_piece_invalid") {
+        const s = getSum("talio", pid)
+        s.totalInvalids++
+        talioBurst++
+        if (talioBurst > s.maxInvalidBurst) {
+          s.maxInvalidBurst = talioBurst
+          s.maxBurstSessionId = attempt.sessionId
+        }
+        const rowKeyPiece = talio1st ?? (target || "unknown")
+        const row = getRow("talio", pid, rowKeyPiece)
+        if (talio1st && target === talio1st) row.samePieceInvalid2nd++
+        else row.otherInvalid2nd++
+      } else if (act === "talio_cancel") {
+        getSum("talio", pid).cancels++
+        if (talio1st) getRow("talio", pid, talio1st).cancels++
+        talio1st = null
+        talioBurst = 0
+      } else if (act === "talio_depleted") {
+        getSum("talio", pid).depleted++
+      }
+    }
+
+    if (hasMirrorInput) {
+      const m = getMirror(pid)
+      m.mirrorPlaces += mirrorPlacesInAttempt
+      m.piecePlaces += piecePlacesInAttempt
+      if (attempt.outcome === "clear") {
+        m.validClears++
+        if (attempt.undoCount === 0) m.zeroUndoClears++
+        m.moveSum += attempt.moveCount
+        if (attempt.avgThinkSec > 0) {
+          m.thinkSum += attempt.avgThinkSec
+          m.thinkCount++
+        }
+      }
+    }
+  }
+
+  const finalizeRow = (r: ToolCausalityRow): ToolCausalityRow => {
+    const invalids = r.invalid1st + r.samePieceInvalid2nd + r.otherInvalid2nd
+    const denom = Math.max(1, r.valid2nd + invalids)
+    return { ...r, failRate: Math.round((invalids / denom) * 100) }
+  }
+
+  const allRows = Array.from(rowMap.values()).map(finalizeRow)
+  const sortRows = (a: ToolCausalityRow, b: ToolCausalityRow) =>
+    comparePuzzleOrder(a.puzzleId, b.puzzleId) ||
+    b.samePieceInvalid2nd + b.otherInvalid2nd + b.invalid1st -
+      (a.samePieceInvalid2nd + a.otherInvalid2nd + a.invalid1st)
+
+  const silexRows = allRows.filter((r) => r.tool === "silex").sort(sortRows)
+  const talioRows = allRows.filter((r) => r.tool === "talio").sort(sortRows)
+  const toolSummaries = Array.from(sumMap.values()).sort(
+    (a, b) => a.tool.localeCompare(b.tool) || comparePuzzleOrder(a.puzzleId, b.puzzleId),
+  )
+
+  const mirrorRows: MirrorGimmickRow[] = Array.from(mirrorMap.entries())
+    .map(([puzzleId, m]) => {
+      const totalPlacements = Math.max(1, m.mirrorPlaces + m.piecePlaces)
+      return {
+        puzzleId,
+        mirrorPlaces: m.mirrorPlaces,
+        piecePlaces: m.piecePlaces,
+        mirrorSharePct: Math.round((m.mirrorPlaces / totalPlacements) * 100),
+        validClears: m.validClears,
+        undoZeroRate: m.validClears > 0 ? Math.round((m.zeroUndoClears / m.validClears) * 100) : 0,
+        avgMoves: m.validClears > 0 ? Number((m.moveSum / m.validClears).toFixed(1)) : 0,
+        avgThinkSec: m.thinkCount > 0 ? Number((m.thinkSum / m.thinkCount).toFixed(2)) : 0,
+      }
+    })
+    .sort((a, b) => comparePuzzleOrder(a.puzzleId, b.puzzleId))
+
+  return { silexRows, talioRows, toolSummaries, mirrorRows }
+}
+
+export type PlayerArchetypeKind =
+  | "precision"
+  | "undo_explorer"
+  | "restart_resetter"
+  | "trial_struggler"
+
+export interface PlayerArchetypePoint {
+  sessionId: string
+  clientId: string
+  clears: number
+  trueAbandons: number
+  undos: number
+  restarts: number
+  misops: number
+  avgSecPerClear: number
+  reachedDemoEnd: boolean
+  archetype: PlayerArchetypeKind
+  archetypeLabel: string
+}
+
+export interface PlayerArchetypeMetrics {
+  medianUndos: number
+  medianRestarts: number
+  medianSecPerClear: number
+  medianMisops: number
+  points: readonly PlayerArchetypePoint[]
+}
+
+export function computePlayerArchetypes(
+  logs: readonly LogRecord[],
+  sessions: readonly Session[],
+): PlayerArchetypeMetrics {
+  const bySession = groupSortedLogsBySession(logs)
+  const attemptsBySession = new Map<string, PuzzleAttemptRecord[]>()
+  for (const att of extractPuzzleAttempts(logs)) {
+    if (att.isShortNoise) continue
+    let list = attemptsBySession.get(att.sessionId)
+    if (!list) {
+      list = []
+      attemptsBySession.set(att.sessionId, list)
+    }
+    list.push(att)
+  }
+
+  const allSessionIds = new Set<string>([
+    ...sessions.map((s) => s.session_id),
+    ...bySession.keys(),
+  ])
+
+  const rawPoints: Omit<PlayerArchetypePoint, "archetype" | "archetypeLabel">[] = []
+
+  for (const sessionId of allSessionIds) {
+    const recs = bySession.get(sessionId) ?? []
+    const atts = attemptsBySession.get(sessionId) ?? []
+    const reachedDemoEnd = recs.some((r) => {
+      if (r.event_name !== "funnel_checkpoint") return false
+      const d = asRecord(r.data_json)
+      return d !== null && getString(d, "checkpoint") === "demo_end"
+    })
+
+    const clearedSet = new Set<string>()
+    let trueAbandons = 0
+    let undos = 0
+    let restarts = 0
+    let misops = 0
+    let puzzleSecSum = 0
+
+    for (const att of atts) {
+      puzzleSecSum += att.elapsedSec
+      undos += att.undoCount
+      restarts += att.restartCount
+      misops += att.toolMisops
+      if (att.outcome === "clear") clearedSet.add(att.puzzleId)
+      else if (att.outcome === "abandon" && !att.wasAlreadyCleared) trueAbandons++
+    }
+
+    const sessionMeta = sessions.find((s) => s.session_id === sessionId)
+    const clientId = (recs[0]?.client_id ?? sessionMeta?.client_ids[0] ?? "").slice(0, 6)
+    const clears = clearedSet.size
+    const avgSecPerClear = clears > 0 ? Number((puzzleSecSum / clears).toFixed(1)) : Math.round(puzzleSecSum)
+
+    rawPoints.push({
+      sessionId,
+      clientId,
+      clears,
+      trueAbandons,
+      undos,
+      restarts,
+      misops,
+      avgSecPerClear,
+      reachedDemoEnd,
+    })
+  }
+
+  const medianUndos = medianOf(rawPoints.map((p) => p.undos)) ?? 0
+  const medianRestarts = medianOf(rawPoints.map((p) => p.restarts)) ?? 0
+  const medianSecPerClear = medianOf(rawPoints.map((p) => p.avgSecPerClear)) ?? 0
+  const medianMisops = medianOf(rawPoints.map((p) => p.misops)) ?? 0
+
+  const labelMap: Record<PlayerArchetypeKind, string> = {
+    precision: "정밀 추론형",
+    undo_explorer: "Undo 탐색형",
+    restart_resetter: "Restart 리셋형",
+    trial_struggler: "시행착오 고전형",
+  }
+
+  const points: PlayerArchetypePoint[] = rawPoints.map((p) => {
+    const highUndo = p.undos > medianUndos
+    const highRestart = p.restarts > medianRestarts
+    let archetype: PlayerArchetypeKind = "precision"
+    if (highUndo && highRestart) archetype = "trial_struggler"
+    else if (highUndo) archetype = "undo_explorer"
+    else if (highRestart) archetype = "restart_resetter"
+    else archetype = "precision"
+    return { ...p, archetype, archetypeLabel: labelMap[archetype] }
+  })
+
+  return {
+    medianUndos,
+    medianRestarts,
+    medianSecPerClear,
+    medianMisops,
+    points,
+  }
+}

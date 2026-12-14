@@ -4,22 +4,26 @@ import {
   computeFunnelBoxPlots,
   computeFunnelMetrics,
   computeNavigationFlow,
+  computePlayerArchetypes,
   computeProgressionSplit,
   computePuzzleBoxPlots,
   computePuzzleDetails,
   computePuzzleMatrix,
   computeReentryNoise,
   computeRoomHeatmaps,
+  computeToolCausality,
   type DropoffAutopsyMetrics,
   type FunnelBoxPlotItem,
   type FunnelMetrics,
   type NavigationFlowMetrics,
+  type PlayerArchetypeMetrics,
   type ProgressionSplitMetrics,
   type PuzzleBoxPlotItem,
   type PuzzleDetailSummary,
   type PuzzleMatrixPoint,
   type ReentryNoiseMetrics,
   type RoomHeatmapData,
+  type ToolCausalityMetrics,
 } from "./analytics"
 
 export interface DashboardAnalyticsBundle {
@@ -31,6 +35,8 @@ export interface DashboardAnalyticsBundle {
   reentryNoise: ReentryNoiseMetrics
   dropoffAutopsy: DropoffAutopsyMetrics
   progressionSplit: ProgressionSplitMetrics
+  toolCausality: ToolCausalityMetrics
+  playerArchetypes: PlayerArchetypeMetrics
   roomHeatmaps: readonly RoomHeatmapData[]
   navigationFlow: NavigationFlowMetrics
   totalLogs: number
@@ -39,6 +45,8 @@ export interface DashboardAnalyticsBundle {
 export function computeAnalyticsBundle(
   logs: readonly LogRecord[],
   sessions: readonly Session[],
+  allVersionLogs?: readonly LogRecord[],
+  allVersionSessions?: readonly Session[],
 ): DashboardAnalyticsBundle {
   return {
     funnel: computeFunnelMetrics(logs, sessions),
@@ -49,6 +57,11 @@ export function computeAnalyticsBundle(
     reentryNoise: computeReentryNoise(logs),
     dropoffAutopsy: computeDropoffAutopsy(logs, sessions),
     progressionSplit: computeProgressionSplit(logs, sessions),
+    toolCausality: computeToolCausality(logs),
+    playerArchetypes: computePlayerArchetypes(
+      allVersionLogs ?? logs,
+      allVersionSessions ?? sessions,
+    ),
     roomHeatmaps: computeRoomHeatmaps(logs),
     navigationFlow: computeNavigationFlow(logs),
     totalLogs: logs.length,

@@ -13,7 +13,9 @@ import {
   MapTrifold,
   Pulse,
   SquaresFour,
+  UsersThree,
   WarningOctagon,
+  Wrench,
 } from "@phosphor-icons/react"
 import type { ReactNode } from "react"
 import { buildSessionExportUrl } from "../api/client"
@@ -40,28 +42,40 @@ import {
   computeFunnelBoxPlots,
   computeFunnelMetrics,
   computeNavigationFlow,
+  computePlayerArchetypes,
   computeProgressionSplit,
   computePuzzleBoxPlots,
   computePuzzleDetails,
   computePuzzleMatrix,
   computeReentryNoise,
   computeRoomHeatmaps,
+  computeToolCausality,
 } from "./analytics"
 import type { DashboardAnalyticsBundle } from "./analyticsBundle"
 import {
   DropoffAutopsyPanel,
+  PlayerArchetypeScatterPanel,
   ProgressionSplitPanel,
   PuzzleDetailPanel,
+  ToolCausalityPanel,
 } from "./InsightCharts"
 
 export interface WidgetContext {
   projectId: ProjectId
   selectedVersion: string
   sessions: readonly Session[]
+  allNonExcludedSessions?: readonly Session[]
   logs: readonly LogRecord[]
+  allNonExcludedLogs?: readonly LogRecord[]
   analytics?: DashboardAnalyticsBundle | null
   excludedCount: number
+  brushFilteredIds: readonly SessionId[] | null
   onExcludeSession: (sessionId: SessionId) => void
+  onExcludeSessions: (sessionIds: readonly SessionId[]) => void
+  onSetBrushFilter: (sessionIds: readonly SessionId[] | null) => void
+  onClearBrushFilter: () => void
+  onClearExcluded: () => void
+  onResetAllFilters: () => void
 }
 
 export interface WidgetCatalogEntry {
@@ -119,6 +133,20 @@ export const WIDGET_CATALOG: readonly WidgetCatalogEntry[] = [
     kind: "chart-progression-split",
     label: "Progression Path & Post-Unlock Split",
     description: "Actual puzzle order, tutorial skip rate, bimodal floor-2 unlock delay & post-demo continue rate",
+    defaultW: 12,
+    defaultH: 6,
+  },
+  {
+    kind: "chart-tool-causality",
+    label: "Special Gimmicks & Tool Causality",
+    description: "Unified Silex, Talio 2-step causality matrix, burst alerts & Mirror gimmick metrics",
+    defaultW: 12,
+    defaultH: 6,
+  },
+  {
+    kind: "chart-player-archetype",
+    label: "Player Archetype Scatter",
+    description: "Drag-to-filter & exclude sessions by Undo/Restart or Speed/Misops archetypes",
     defaultW: 12,
     defaultH: 6,
   },
@@ -196,6 +224,10 @@ export function renderWidgetIcon(kind: WidgetKind): ReactNode {
       return <WarningOctagon size={15} />
     case "chart-progression-split":
       return <GitBranch size={15} />
+    case "chart-tool-causality":
+      return <Wrench size={15} />
+    case "chart-player-archetype":
+      return <UsersThree size={15} />
     case "chart-room-heatmap":
       return <Crosshair size={15} />
     case "chart-navigation-flow":
@@ -322,6 +354,35 @@ export function renderWidgetBody(card: DashboardCard, ctx: WidgetContext): React
     return (
       <ProgressionSplitPanel
         metrics={ctx.analytics?.progressionSplit ?? computeProgressionSplit(ctx.logs, ctx.sessions)}
+      />
+    )
+  }
+
+  if (card.kind === "chart-tool-causality") {
+    return (
+      <ToolCausalityPanel
+        metrics={ctx.analytics?.toolCausality ?? computeToolCausality(ctx.logs)}
+      />
+    )
+  }
+
+  if (card.kind === "chart-player-archetype") {
+    const archetypeMetrics =
+      ctx.analytics?.playerArchetypes ??
+      computePlayerArchetypes(
+        ctx.allNonExcludedLogs ?? ctx.logs,
+        ctx.allNonExcludedSessions ?? ctx.sessions,
+      )
+    return (
+      <PlayerArchetypeScatterPanel
+        metrics={archetypeMetrics}
+        brushFilteredIds={ctx.brushFilteredIds}
+        excludedCount={ctx.excludedCount}
+        onSetBrushFilter={ctx.onSetBrushFilter}
+        onExcludeSessions={ctx.onExcludeSessions}
+        onClearBrushFilter={ctx.onClearBrushFilter}
+        onClearExcluded={ctx.onClearExcluded}
+        onResetAllFilters={ctx.onResetAllFilters}
       />
     )
   }

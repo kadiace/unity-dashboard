@@ -181,6 +181,7 @@ export function LogDashboardView({
   onSelectVersion,
 }: LogDashboardViewProps) {
   const [excludedIds, setExcludedIds] = useState<readonly SessionId[]>([])
+  const [brushFilteredIds, setBrushFilteredIds] = useState<readonly SessionId[] | null>(null)
   const [excludeOpen, setExcludeOpen] = useState(false)
   const [addOpen, setAddOpen] = useState(false)
   const [editMode, setEditMode] = useState(false)
@@ -299,16 +300,38 @@ export function LogDashboardView({
   }, [uploadedDataset, localDirData, sessions, selectedVersion, versionBuildIds, isMockMode, mockDataset.sessions])
 
   const excludedSet = useMemo(() => new Set(excludedIds), [excludedIds])
+  const brushFilterSet = useMemo(
+    () => (brushFilteredIds !== null ? new Set(brushFilteredIds) : null),
+    [brushFilteredIds],
+  )
 
-  const includedSessions = useMemo(
+  const nonExcludedSessions = useMemo(
     () => versionSessions.filter((s) => !excludedSet.has(s.session_id)),
     [versionSessions, excludedSet],
+  )
+
+  const includedSessions = useMemo(
+    () =>
+      brushFilterSet
+        ? nonExcludedSessions.filter((s) => brushFilterSet.has(s.session_id))
+        : nonExcludedSessions,
+    [nonExcludedSessions, brushFilterSet],
   )
 
   const includedSessionIdSet = useMemo(
     () => new Set(includedSessions.map((s) => s.session_id)),
     [includedSessions],
   )
+
+  const nonExcludedSessionIdSet = useMemo(
+    () => new Set(nonExcludedSessions.map((s) => s.session_id)),
+    [nonExcludedSessions],
+  )
+
+  // Clear scatter brush filter when switching version
+  useEffect(() => {
+    setBrushFilteredIds(null)
+  }, [selectedVersion, projectId])
 
   // Read pre-aggregated analytics directly from Collector's local log directory (read-only)
   useEffect(() => {
@@ -321,6 +344,9 @@ export function LogDashboardView({
     const params = new URLSearchParams({ project_id: projectId })
     if (selectedVersion) params.set("version", selectedVersion)
     if (excludedIds.length > 0) params.set("exclude", excludedIds.join(","))
+    if (brushFilteredIds !== null && brushFilteredIds.length > 0) {
+      params.set("include", brushFilteredIds.join(","))
+    }
 
     async function loadLocalAnalytics() {
       try {
@@ -346,23 +372,53 @@ export function LogDashboardView({
       active = false
       controller.abort()
     }
-  }, [projectId, selectedVersion, excludedIds, isMockMode, isUploadedMode])
+  }, [projectId, selectedVersion, excludedIds, brushFilteredIds, isMockMode, isUploadedMode])
+
+  const allNonExcludedLogs = useMemo(() => {
+    if (uploadedDataset) {
+      return uploadedDataset.logs.filter((log) => nonExcludedSessionIdSet.has(log.session_id))
+    }
+    if (isMockMode) {
+      return mockDataset.logs.filter((log) => !excludedSet.has(log.session_id))
+    }
+    return [] as readonly LogRecord[]
+  }, [uploadedDataset, nonExcludedSessionIdSet, isMockMode, mockDataset.logs, excludedSet])
 
   const activeLogs = useMemo(() => {
     if (uploadedDataset) {
       return uploadedDataset.logs.filter((log) => includedSessionIdSet.has(log.session_id))
     }
     if (isMockMode) {
-      return mockDataset.logs.filter((log) => !excludedSet.has(log.session_id))
+      return mockDataset.logs.filter((log) => includedSessionIdSet.has(log.session_id))
     }
     return [] as readonly LogRecord[]
-  }, [uploadedDataset, includedSessionIdSet, isMockMode, mockDataset.logs, excludedSet])
+  }, [uploadedDataset, includedSessionIdSet, isMockMode, mockDataset.logs])
 
   const totalRawLogCount =
     isUploadedMode || isMockMode ? activeLogs.length : (localDirData?.analytics.totalLogs ?? 0)
 
   function toggleExcludeSession(id: SessionId) {
     setExcludedIds((prev) => (prev.includes(id) ? prev.filter((item) => item !== id) : [...prev, id]))
+  }
+
+  function excludeSessionsBatch(ids: readonly SessionId[]) {
+    if (ids.length === 0) return
+    setExcludedIds((prev) => {
+      const next = new Set(prev)
+      for (const id of ids) next.add(id)
+      return Array.from(next)
+    })
+    setBrushFilteredIds((prev) => {
+      if (prev === null) return null
+      const toRemove = new Set(ids)
+      const remaining = prev.filter((id) => !toRemove.has(id))
+      return remaining.length > 0 ? remaining : null
+    })
+  }
+
+  function resetAllFilters() {
+    setBrushFilteredIds(null)
+    setExcludedIds([])
   }
 
   function handleAddWidget(kind: WidgetKind) {
@@ -397,6 +453,9 @@ export function LogDashboardView({
       const params = new URLSearchParams({ project_id: projectId })
       if (selectedVersion) params.set("version", selectedVersion)
       if (excludedIds.length > 0) params.set("exclude", excludedIds.join(","))
+      if (brushFilteredIds !== null && brushFilteredIds.length > 0) {
+        params.set("include", brushFilteredIds.join(","))
+      }
       const link = document.createElement("a")
       link.href = `/local-logs/download?${params.toString()}`
       link.download = `${projectId}-${selectedVersion || "all"}-raw.ndjson`
@@ -777,6 +836,27 @@ export function LogDashboardView({
           </div>
         ) : null}
 
+        {brushFilteredIds !== null ? (
+          <div className="excluded-chips" style={{ alignItems: "center", gap: 8 }}>
+            <span className="badge badge-ok mono">
+              <Funnel size={12} /> Scatter Filter ({brushFilteredIds.length} sessions)
+            </span>
+            <button
+              type="button"
+              className="btn btn-sm"
+              onClick={() => {
+                excludeSessionsBatch(brushFilteredIds)
+                setBrushFilteredIds(null)
+              }}
+            >
+              <EyeSlash size={12} /> Exclude Filtered
+            </button>
+            <button type="button" className="btn btn-sm" onClick={() => setBrushFilteredIds(null)}>
+              <X size={12} /> Clear Filter
+            </button>
+          </div>
+        ) : null}
+
         {excludedIds.length > 0 ? (
           <div className="excluded-chips">
             <span style={{ fontSize: 11.5, color: "var(--text-muted)", marginRight: 4 }}>Excluded:</span>
@@ -803,10 +883,18 @@ export function LogDashboardView({
           projectId,
           selectedVersion,
           sessions: includedSessions,
+          allNonExcludedSessions: nonExcludedSessions,
           logs: activeLogs,
+          allNonExcludedLogs,
           analytics: isUploadedMode || isMockMode ? null : (localDirData?.analytics ?? null),
-          excludedCount: versionSessions.length - includedSessions.length,
+          excludedCount: versionSessions.length - nonExcludedSessions.length,
+          brushFilteredIds,
           onExcludeSession: toggleExcludeSession,
+          onExcludeSessions: excludeSessionsBatch,
+          onSetBrushFilter: setBrushFilteredIds,
+          onClearBrushFilter: () => setBrushFilteredIds(null),
+          onClearExcluded: () => setExcludedIds([]),
+          onResetAllFilters: resetAllFilters,
         }}
         onChangeCards={persistCards}
         onRemoveCard={handleRemoveCard}

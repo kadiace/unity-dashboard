@@ -226,6 +226,12 @@ export function localCollectorLogsPlugin(): Plugin {
           .map((s) => s.trim())
           .filter(Boolean),
       )
+      const includeRaw = parsedUrl.searchParams.get("include") ?? ""
+      const includedFilterList = includeRaw
+        .split(",")
+        .map((s) => s.trim())
+        .filter(Boolean)
+      const includedFilterSet = includedFilterList.length > 0 ? new Set(includedFilterList) : null
 
       if (!isSafeSegment(projectId)) {
         sendJson(response, 400, { error: "invalid_project_id", message: "Invalid or missing project_id." })
@@ -242,10 +248,23 @@ export function localCollectorLogsPlugin(): Plugin {
 
       if (pathname === "/local-logs/analytics") {
         const { versions, logs, sessions } = readLogsFromDirectoryReadOnly(projectId, version || undefined)
-        const includedSessions = sessions.filter((s) => !excludedIds.has(s.session_id))
-        const includedLogs =
+        const nonExcludedSessions = sessions.filter((s) => !excludedIds.has(s.session_id))
+        const nonExcludedLogs =
           excludedIds.size > 0 ? logs.filter((l) => !excludedIds.has(l.session_id)) : logs
-        const analytics = computeAnalyticsBundle(includedLogs, includedSessions)
+
+        const activeSessions = includedFilterSet
+          ? nonExcludedSessions.filter((s) => includedFilterSet.has(s.session_id))
+          : nonExcludedSessions
+        const activeLogs = includedFilterSet
+          ? nonExcludedLogs.filter((l) => includedFilterSet.has(l.session_id))
+          : nonExcludedLogs
+
+        const analytics = computeAnalyticsBundle(
+          activeLogs,
+          activeSessions,
+          nonExcludedLogs,
+          nonExcludedSessions,
+        )
 
         sendJson(response, 200, {
           versions,
@@ -260,6 +279,7 @@ export function localCollectorLogsPlugin(): Plugin {
         const filtered = logs.filter((log) => {
           if (sessionId && log.session_id !== sessionId) return false
           if (excludedIds.has(log.session_id)) return false
+          if (includedFilterSet && !includedFilterSet.has(log.session_id)) return false
           return true
         })
 
