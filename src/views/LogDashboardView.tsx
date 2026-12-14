@@ -144,9 +144,18 @@ function parseRawTelemetryText(text: string): { logs: LogRecord[]; skipped: numb
   return { logs, skipped }
 }
 
+const REMOVED_LEGACY_WIDGETS = new Set<WidgetKind>([
+  "chart-puzzle-boxplots",
+  "chart-funnel-boxplot",
+  "chart-puzzle-clear-time",
+  "chart-puzzle-moves",
+  "chart-puzzle-undos",
+  "chart-puzzle-restarts",
+])
+
 function mergeMissingDefaultCards(saved: readonly DashboardCard[]): DashboardCard[] {
   const filtered = saved
-    .filter((c) => c.kind !== "chart-puzzle-boxplots" && c.kind !== "chart-funnel-boxplot")
+    .filter((c) => !REMOVED_LEGACY_WIDGETS.has(c.kind))
     .map((c) => (c.kind === "chart-room-heatmap" && c.h < 6 ? { ...c, h: 6 } : c))
   const existingKinds = new Set(filtered.map((c) => c.kind))
   const missing = DEFAULT_DASHBOARD_LAYOUT.cards.filter((c) => !existingKinds.has(c.kind))

@@ -38,11 +38,13 @@ import {
   computeFunnelMetrics,
   computeNavigationFlow,
   computePuzzleBoxPlots,
+  computePuzzleDetails,
   computePuzzleMatrix,
   computeReentryNoise,
   computeRoomHeatmaps,
 } from "./analytics"
 import type { DashboardAnalyticsBundle } from "./analyticsBundle"
+import { PuzzleDetailPanel } from "./InsightCharts"
 
 export interface WidgetContext {
   projectId: ProjectId
@@ -80,37 +82,16 @@ export const WIDGET_CATALOG: readonly WidgetCatalogEntry[] = [
   {
     kind: "chart-puzzle-matrix",
     label: "Puzzle Difficulty Matrix",
-    description: "Clear time vs moves/restarts & abandon rate scatter",
+    description: "All-puzzle difficulty overview scatter (noise-filtered)",
     defaultW: 6,
     defaultH: 4,
   },
   {
-    kind: "chart-puzzle-clear-time",
-    label: "Puzzle Clear Time (Box Plot)",
-    description: "Per-puzzle clear time distribution box plot",
-    defaultW: 6,
-    defaultH: 4,
-  },
-  {
-    kind: "chart-puzzle-moves",
-    label: "Puzzle Moves (Box Plot)",
-    description: "Per-puzzle total moves distribution box plot",
-    defaultW: 6,
-    defaultH: 4,
-  },
-  {
-    kind: "chart-puzzle-undos",
-    label: "Puzzle Undos (Box Plot)",
-    description: "Per-puzzle undo count distribution box plot",
-    defaultW: 6,
-    defaultH: 4,
-  },
-  {
-    kind: "chart-puzzle-restarts",
-    label: "Puzzle Restarts (Box Plot)",
-    description: "Per-puzzle restart count distribution box plot",
-    defaultW: 6,
-    defaultH: 4,
+    kind: "chart-puzzle-detail",
+    label: "Puzzle Deep Inspector",
+    description: "Toggle individual puzzles for time share, cliff, distributions, cognitive load & piece friction",
+    defaultW: 12,
+    defaultH: 7,
   },
   {
     kind: "chart-reentry-noise",
@@ -180,6 +161,7 @@ export function renderWidgetIcon(kind: WidgetKind): ReactNode {
       return <ChartBar size={15} />
     case "chart-puzzle-matrix":
       return <ChartScatter size={15} />
+    case "chart-puzzle-detail":
     case "chart-puzzle-boxplots":
     case "chart-puzzle-clear-time":
     case "chart-puzzle-moves":
@@ -251,6 +233,10 @@ export function renderWidgetBody(card: DashboardCard, ctx: WidgetContext): React
 
   if (card.kind === "chart-puzzle-matrix") {
     return <PuzzleMatrixChart points={ctx.analytics?.puzzleMatrix ?? computePuzzleMatrix(ctx.logs)} />
+  }
+
+  if (card.kind === "chart-puzzle-detail") {
+    return <PuzzleDetailPanel summary={ctx.analytics?.puzzleDetails ?? computePuzzleDetails(ctx.logs)} />
   }
 
   if (card.kind === "chart-puzzle-boxplots") {

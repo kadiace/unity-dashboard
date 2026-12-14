@@ -1706,3 +1706,350 @@ body {
   font-size: 10.5px;
   color: var(--text-muted);
 }
+
+/* Puzzle Deep Inspector */
+.section-mini-title {
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--text-secondary);
+  margin-bottom: 6px;
+}
+
+.puzzle-share-strip {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.puzzle-share-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.puzzle-toggle-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(112px, 1fr));
+  gap: 6px;
+}
+
+.puzzle-toggle-pill {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 7px 9px;
+  border-radius: 8px;
+  border: 1px solid var(--border-subtle);
+  background: var(--bg-subtle);
+  color: var(--text-primary);
+  text-align: left;
+  cursor: pointer;
+  font: inherit;
+  transition: border-color 120ms ease, background 120ms ease, transform 120ms ease;
+}
+
+.puzzle-toggle-pill:hover {
+  border-color: var(--border-strong);
+  background: var(--bg-hover);
+}
+
+.puzzle-toggle-pill.is-selected {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+  box-shadow: inset 0 0 0 1px var(--accent-border);
+}
+
+.puzzle-toggle-pill.has-alert:not(.is-selected) {
+  border-color: rgba(239, 68, 68, 0.35);
+}
+
+.puzzle-pill-top {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  font-size: 11.5px;
+}
+
+.puzzle-pill-share {
+  font-size: 10.5px;
+  color: var(--text-muted);
+}
+
+.puzzle-pill-bar {
+  height: 5px;
+  border-radius: 999px;
+  background: rgba(148, 163, 184, 0.2);
+  overflow: hidden;
+}
+
+.puzzle-pill-fill {
+  height: 100%;
+  border-radius: 999px;
+  background: var(--accent);
+}
+
+.puzzle-pill-fill.fill-warn {
+  background: #f59e0b;
+}
+
+.puzzle-pill-fill.fill-danger {
+  background: #ef4444;
+}
+
+.puzzle-pill-sub {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 10px;
+  color: var(--text-muted);
+}
+
+.pill-cliff {
+  color: var(--warn);
+  font-weight: 600;
+}
+
+.pill-drop {
+  color: var(--danger);
+  font-weight: 600;
+}
+
+.puzzle-detail-shell {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 12px;
+  border-radius: 10px;
+  border: 1px solid var(--border-subtle);
+  background: var(--bg-surface);
+}
+
+.puzzle-detail-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+  padding-bottom: 8px;
+  border-bottom: 1px solid var(--border-subtle);
+}
+
+.puzzle-detail-title {
+  font-size: 15px;
+  font-weight: 700;
+  color: var(--text-primary);
+}
+
+.badge-warn {
+  background: var(--warn-soft);
+  color: var(--warn);
+  border-color: rgba(245, 158, 11, 0.35);
+}
+
+.badge-danger {
+  background: var(--danger-soft);
+  color: var(--danger);
+  border-color: rgba(239, 68, 68, 0.35);
+}
+
+.puzzle-detail-two-col {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+}
+
+@media (max-width: 900px) {
+  .puzzle-detail-two-col {
+    grid-template-columns: 1fr;
+  }
+}
+
+.puzzle-detail-card {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 10px 12px;
+  border-radius: 8px;
+  border: 1px solid var(--border-subtle);
+  background: var(--bg-subtle);
+}
+
+.mini-box-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.mini-box-row {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.mini-box-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.mini-box-label {
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--text-primary);
+}
+
+.mini-box-nums {
+  font-size: 10px;
+  color: var(--text-muted);
+}
+
+.mini-box-empty {
+  font-size: 11px;
+  color: var(--text-muted);
+}
+
+.mini-box-track {
+  position: relative;
+  height: 14px;
+  border-radius: 4px;
+  background: var(--bg-surface);
+  border: 1px solid var(--border-subtle);
+}
+
+.mini-box-whisker {
+  position: absolute;
+  top: 50%;
+  height: 2px;
+  transform: translateY(-50%);
+  background: var(--text-muted);
+  opacity: 0.45;
+}
+
+.mini-box-iqr {
+  position: absolute;
+  top: 2px;
+  bottom: 2px;
+  border-radius: 2px;
+  border: 1.5px solid;
+}
+
+.mini-box-median {
+  position: absolute;
+  top: 1px;
+  bottom: 1px;
+  width: 2.5px;
+  transform: translateX(-50%);
+}
+
+.mini-box-mean {
+  position: absolute;
+  top: 50%;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--bg-surface);
+  border: 2px solid;
+  transform: translate(-50%, -50%);
+}
+
+.cognitive-box {
+  padding-top: 8px;
+  border-top: 1px solid var(--border-subtle);
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.cognitive-metrics {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 6px;
+}
+
+.cog-stat {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 6px 8px;
+  border-radius: 6px;
+  background: var(--bg-surface);
+  border: 1px solid var(--border-subtle);
+  font-size: 11.5px;
+}
+
+.cog-label {
+  font-size: 10px;
+  color: var(--text-muted);
+}
+
+.cog-base {
+  font-size: 9.5px;
+  color: var(--text-muted);
+}
+
+.cognitive-note {
+  margin: 0;
+  font-size: 11.5px;
+  color: var(--text-secondary);
+  line-height: 1.4;
+}
+
+.piece-friction-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  max-height: 290px;
+  overflow-y: auto;
+}
+
+.piece-friction-row {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.piece-friction-top {
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 11px;
+}
+
+.piece-name {
+  color: var(--text-primary);
+}
+
+.piece-meta {
+  color: var(--text-muted);
+  font-size: 10.5px;
+}
+
+.piece-friction-track {
+  height: 8px;
+  border-radius: 999px;
+  background: var(--bg-surface);
+  border: 1px solid var(--border-subtle);
+  overflow: hidden;
+}
+
+.piece-friction-fill {
+  display: flex;
+  justify-content: flex-end;
+  height: 100%;
+  border-radius: 999px;
+  background: var(--accent);
+}
+
+.piece-friction-invalid {
+  height: 100%;
+  background: #ef4444;
+}
+
+.piece-tool-sub {
+  font-size: 9.5px;
+  color: var(--text-muted);
+}

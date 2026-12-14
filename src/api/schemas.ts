@@ -111,6 +111,7 @@ export const WidgetKindSchema = z.enum([
   "chart-funnel",
   "chart-funnel-boxplot",
   "chart-puzzle-matrix",
+  "chart-puzzle-detail",
   "chart-puzzle-boxplots",
   "chart-puzzle-clear-time",
   "chart-puzzle-moves",

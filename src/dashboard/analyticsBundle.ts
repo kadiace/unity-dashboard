@@ -4,6 +4,7 @@ import {
   computeFunnelMetrics,
   computeNavigationFlow,
   computePuzzleBoxPlots,
+  computePuzzleDetails,
   computePuzzleMatrix,
   computeReentryNoise,
   computeRoomHeatmaps,
@@ -11,6 +12,7 @@ import {
   type FunnelMetrics,
   type NavigationFlowMetrics,
   type PuzzleBoxPlotItem,
+  type PuzzleDetailSummary,
   type PuzzleMatrixPoint,
   type ReentryNoiseMetrics,
   type RoomHeatmapData,
@@ -21,6 +23,7 @@ export interface DashboardAnalyticsBundle {
   funnelBoxPlots: readonly FunnelBoxPlotItem[]
   puzzleMatrix: readonly PuzzleMatrixPoint[]
   puzzleBoxPlots: readonly PuzzleBoxPlotItem[]
+  puzzleDetails: PuzzleDetailSummary
   reentryNoise: ReentryNoiseMetrics
   roomHeatmaps: readonly RoomHeatmapData[]
   navigationFlow: NavigationFlowMetrics
@@ -36,6 +39,7 @@ export function computeAnalyticsBundle(
     funnelBoxPlots: computeFunnelBoxPlots(logs),
     puzzleMatrix: computePuzzleMatrix(logs),
     puzzleBoxPlots: computePuzzleBoxPlots(logs),
+    puzzleDetails: computePuzzleDetails(logs),
     reentryNoise: computeReentryNoise(logs),
     roomHeatmaps: computeRoomHeatmaps(logs),
     navigationFlow: computeNavigationFlow(logs),

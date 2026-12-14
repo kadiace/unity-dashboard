@@ -991,3 +991,360 @@ export function computeNavigationFlow(logs: readonly LogRecord[]): NavigationFlo
 
   return { transitions, mapFloorClicks, mapGuideClicks, lockedDoorClicks, sceneDwells }
 }
+
+export interface PieceFrictionStat {
+  pieceId: string
+  placements: number
+  avgThinkSec: number
+  tool1stPicks: number
+  tool1stInvalids: number
+  tool2ndValid: number
+  tool2ndInvalids: number
+  invalidRate: number
+}
+
+export type CognitivePatternKind =
+  | "learning_barrier"
+  | "brute_force"
+  | "high_friction"
+  | "balanced"
+
+export interface PuzzleDetailItem {
+  puzzleId: string
+  roomId: string
+  enteredSessions: number
+  clearedSessions: number
+  firstTryClearRate: number
+  validAttempts: number
+  clears: number
+  trueAbandons: number
+  unfinishedDropouts: number
+  totalPlaytimeSec: number
+  playtimeSharePct: number
+  cliffMultiplier: number | null
+  clearSec: BoxPlotStats | null
+  moves: BoxPlotStats | null
+  undos: BoxPlotStats | null
+  restarts: BoxPlotStats | null
+  firstThinkMed: number | null
+  firstThinkMean: number | null
+  avgThinkMed: number | null
+  avgThinkMean: number | null
+  avgMoves: number
+  undoZeroRate: number
+  toolMisopsTotal: number
+  cognitivePattern: CognitivePatternKind
+  cognitiveLabel: string
+  cognitiveNote: string
+  pieces: readonly PieceFrictionStat[]
+}
+
+export interface PuzzleDetailSummary {
+  totalPuzzlePlaytimeSec: number
+  baselineFirstThinkMed: number
+  baselineAvgThinkMed: number
+  baselineMovesMed: number
+  puzzles: readonly PuzzleDetailItem[]
+}
+
+function medianOf(values: readonly number[]): number | null {
+  if (values.length === 0) return null
+  const s = [...values].sort((a, b) => a - b)
+  const mid = Math.floor(s.length / 2)
+  const val = s.length % 2 === 1 ? (s[mid] ?? 0) : ((s[mid - 1] ?? 0) + (s[mid] ?? 0)) / 2
+  return Number(val.toFixed(1))
+}
+
+function meanOf(values: readonly number[]): number | null {
+  if (values.length === 0) return null
+  const sum = values.reduce((a, b) => a + b, 0)
+  return Number((sum / values.length).toFixed(1))
+}
+
+export function computePuzzleDetails(logs: readonly LogRecord[]): PuzzleDetailSummary {
+  const attempts = extractPuzzleAttempts(logs)
+
+  interface PieceAcc {
+    placements: number
+    thinkSum: number
+    thinkCount: number
+    tool1stPicks: number
+    tool1stInvalids: number
+    tool2ndValid: number
+    tool2ndInvalids: number
+  }
+
+  interface PuzzleAcc {
+    enteredSessions: Set<string>
+    clearedSessions: Set<string>
+    attemptsBySessionBeforeClear: Map<string, number>
+    validAttempts: number
+    clears: number
+    trueAbandons: number
+    unfinishedDropouts: number
+    totalPlaytimeSec: number
+    clearSecs: number[]
+    moves: number[]
+    undos: number[]
+    restarts: number[]
+    firstThinks: number[]
+    avgThinks: number[]
+    clearZeroUndos: number
+    toolMisopsTotal: number
+    pieces: Map<string, PieceAcc>
+  }
+
+  const map = new Map<string, PuzzleAcc>()
+  const getAcc = (id: string): PuzzleAcc => {
+    let acc = map.get(id)
+    if (!acc) {
+      acc = {
+        enteredSessions: new Set(),
+        clearedSessions: new Set(),
+        attemptsBySessionBeforeClear: new Map(),
+        validAttempts: 0,
+        clears: 0,
+        trueAbandons: 0,
+        unfinishedDropouts: 0,
+        totalPlaytimeSec: 0,
+        clearSecs: [],
+        moves: [],
+        undos: [],
+        restarts: [],
+        firstThinks: [],
+        avgThinks: [],
+        clearZeroUndos: 0,
+        toolMisopsTotal: 0,
+        pieces: new Map(),
+      }
+      map.set(id, acc)
+    }
+    return acc
+  }
+
+  const getPieceAcc = (acc: PuzzleAcc, pieceId: string): PieceAcc => {
+    let p = acc.pieces.get(pieceId)
+    if (!p) {
+      p = {
+        placements: 0,
+        thinkSum: 0,
+        thinkCount: 0,
+        tool1stPicks: 0,
+        tool1stInvalids: 0,
+        tool2ndValid: 0,
+        tool2ndInvalids: 0,
+      }
+      acc.pieces.set(pieceId, p)
+    }
+    return p
+  }
+
+  let totalPuzzlePlaytimeSec = 0
+
+  for (const attempt of attempts) {
+    // Exclude short noise attempts (<=5s & <=1 move) from population
+    if (attempt.isShortNoise) continue
+    const acc = getAcc(attempt.puzzleId)
+    acc.enteredSessions.add(attempt.sessionId)
+    acc.validAttempts++
+    acc.totalPlaytimeSec += attempt.elapsedSec
+    totalPuzzlePlaytimeSec += attempt.elapsedSec
+    acc.toolMisopsTotal += attempt.toolMisops
+
+    if (!acc.clearedSessions.has(attempt.sessionId)) {
+      acc.attemptsBySessionBeforeClear.set(
+        attempt.sessionId,
+        (acc.attemptsBySessionBeforeClear.get(attempt.sessionId) ?? 0) + 1,
+      )
+    }
+
+    if (attempt.firstInputThinkSec !== null) {
+      acc.firstThinks.push(attempt.firstInputThinkSec)
+    }
+
+    if (attempt.outcome === "clear") {
+      acc.clearedSessions.add(attempt.sessionId)
+      acc.clears++
+      acc.clearSecs.push(attempt.elapsedSec)
+      acc.moves.push(attempt.moveCount)
+      acc.undos.push(attempt.undoCount)
+      acc.restarts.push(attempt.restartCount)
+      if (attempt.avgThinkSec > 0) acc.avgThinks.push(attempt.avgThinkSec)
+      if (attempt.undoCount === 0) acc.clearZeroUndos++
+    } else if (attempt.outcome === "abandon") {
+      if (!attempt.wasAlreadyCleared) acc.trueAbandons++
+      acc.moves.push(attempt.moveCount)
+      acc.undos.push(attempt.undoCount)
+      acc.restarts.push(attempt.restartCount)
+      if (attempt.avgThinkSec > 0) acc.avgThinks.push(attempt.avgThinkSec)
+    } else if (attempt.outcome === "unfinished") {
+      acc.unfinishedDropouts++
+    }
+
+    // Per-piece friction tracking from attempt's inputs
+    let lastSilexSource: string | null = null
+    for (const inp of attempt.inputs) {
+      const d = asRecord(inp.data_json)
+      if (!d) continue
+      const act = getString(d, "action_type")
+      const target = getString(d, "target_id")
+      const think = getNumber(d, "think_time_sec", -1)
+
+      if (act === "piece_place" || act === "mirror_place") {
+        const pieceKey = target || act
+        const p = getPieceAcc(acc, pieceKey)
+        p.placements++
+        if (think >= 0) {
+          p.thinkSum += think
+          p.thinkCount++
+        }
+      } else if (act === "silex_1st_piece_click") {
+        lastSilexSource = target || "piece"
+        getPieceAcc(acc, lastSilexSource).tool1stPicks++
+      } else if (act === "silex_2nd_piece_click") {
+        if (lastSilexSource) getPieceAcc(acc, lastSilexSource).tool2ndValid++
+        lastSilexSource = null
+      } else if (act === "silex_2nd_piece_invalid") {
+        const key = target && target !== "none" ? target : (lastSilexSource ?? "silex")
+        getPieceAcc(acc, key).tool2ndInvalids++
+      } else if (act === "silex_cancel") {
+        lastSilexSource = null
+      } else if (act === "talio_1st_piece_click") {
+        if (target) getPieceAcc(acc, target).tool1stPicks++
+      } else if (act === "talio_1st_piece_invalid") {
+        if (target) getPieceAcc(acc, target).tool1stInvalids++
+      } else if (act === "talio_2nd_piece_click") {
+        if (target) getPieceAcc(acc, target).tool2ndValid++
+      } else if (act === "talio_2nd_piece_invalid") {
+        if (target) getPieceAcc(acc, target).tool2ndInvalids++
+      }
+    }
+  }
+
+  const orderedIds = Array.from(map.keys()).sort(comparePuzzleOrder)
+  const allFirstThinks: number[] = []
+  const allAvgThinks: number[] = []
+  const allMoves: number[] = []
+
+  const rawItems: PuzzleDetailItem[] = []
+  let prevMedianClearSec: number | null = null
+
+  for (const puzzleId of orderedIds) {
+    const acc = map.get(puzzleId)
+    if (!acc) continue
+    const clearStats = computeBoxPlotStats(acc.clearSecs)
+    const movesStats = computeBoxPlotStats(acc.moves)
+    const undosStats = computeBoxPlotStats(acc.undos)
+    const restartsStats = computeBoxPlotStats(acc.restarts)
+
+    const firstThinkMed = medianOf(acc.firstThinks)
+    const firstThinkMean = meanOf(acc.firstThinks)
+    const avgThinkMed = medianOf(acc.avgThinks)
+    const avgThinkMean = meanOf(acc.avgThinks)
+    if (firstThinkMed !== null) allFirstThinks.push(firstThinkMed)
+    if (avgThinkMed !== null) allAvgThinks.push(avgThinkMed)
+    if (movesStats) allMoves.push(movesStats.median)
+
+    let firstTryClears = 0
+    for (const sid of acc.clearedSessions) {
+      if ((acc.attemptsBySessionBeforeClear.get(sid) ?? 1) === 1) firstTryClears++
+    }
+    const firstTryClearRate =
+      acc.enteredSessions.size > 0
+        ? Math.round((firstTryClears / acc.enteredSessions.size) * 100)
+        : 0
+
+    const undoZeroRate = acc.clears > 0 ? Math.round((acc.clearZeroUndos / acc.clears) * 100) : 0
+    const avgMoves = movesStats?.mean ?? 0
+
+    const cliffMultiplier =
+      clearStats && prevMedianClearSec !== null && prevMedianClearSec > 0
+        ? Number((clearStats.median / prevMedianClearSec).toFixed(1))
+        : null
+    if (clearStats && clearStats.median > 0) {
+      prevMedianClearSec = clearStats.median
+    }
+
+    // Diagnose cognitive load pattern
+    let cognitivePattern: CognitivePatternKind = "balanced"
+    let cognitiveLabel = "안정적 추론"
+    let cognitiveNote = "첫 수 진입과 후속 조작의 리듬이 균형 잡혀 있습니다."
+
+    const misopsPerAttempt = acc.validAttempts > 0 ? acc.toolMisopsTotal / acc.validAttempts : 0
+    if (avgMoves >= 25 && (avgThinkMed ?? 99) <= 2.6 && undoZeroRate >= 80 && misopsPerAttempt < 1) {
+      cognitivePattern = "brute_force"
+      cognitiveLabel = "브루트포스(시행착오) 경향"
+      cognitiveNote = `Undo 0회 비율 ${undoZeroRate}%·평균 ${avgMoves}수로, 논리 추론보다 빠른 반복 드래그로 풀리는 구간입니다.`
+    } else if ((firstThinkMed ?? 0) >= 8.5 && misopsPerAttempt >= 2) {
+      cognitivePattern = "learning_barrier"
+      cognitiveLabel = "신규 규칙/도구 학습 장벽"
+      cognitiveNote = `첫 입력 대기 중앙값 ${firstThinkMed}s + 시도당 도구 오조작 ${misopsPerAttempt.toFixed(1)}회로 초기 인지 부담이 큽니다.`
+    } else if ((clearStats?.median ?? 0) >= 180 || acc.trueAbandons + acc.unfinishedDropouts >= 3) {
+      cognitivePattern = "high_friction"
+      cognitiveLabel = "복합 고난도 병목"
+      cognitiveNote = `긴 풀이 시간과 높은 이탈/오조작이 동반되는 핵심 병목 구간입니다.`
+    } else if ((firstThinkMed ?? 0) >= 8.5) {
+      cognitivePattern = "learning_barrier"
+      cognitiveLabel = "초기 탐색 대기 높음"
+      cognitiveNote = `첫 입력까지 중앙값 ${firstThinkMed}s 소요되어 초반 규칙 파악 시간이 길게 나타납니다.`
+    }
+
+    const pieces: PieceFrictionStat[] = Array.from(acc.pieces.entries())
+      .map(([pieceId, p]) => {
+        const totalToolEvents = p.tool1stPicks + p.tool1stInvalids + p.tool2ndValid + p.tool2ndInvalids
+        const totalInvalids = p.tool1stInvalids + p.tool2ndInvalids
+        return {
+          pieceId,
+          placements: p.placements,
+          avgThinkSec: p.thinkCount > 0 ? Number((p.thinkSum / p.thinkCount).toFixed(2)) : 0,
+          tool1stPicks: p.tool1stPicks,
+          tool1stInvalids: p.tool1stInvalids,
+          tool2ndValid: p.tool2ndValid,
+          tool2ndInvalids: p.tool2ndInvalids,
+          invalidRate: totalToolEvents > 0 ? Math.round((totalInvalids / totalToolEvents) * 100) : 0,
+        }
+      })
+      .sort((a, b) => b.placements + b.tool1stInvalids + b.tool2ndInvalids - (a.placements + a.tool1stInvalids + a.tool2ndInvalids))
+
+    rawItems.push({
+      puzzleId,
+      roomId: getPuzzleRoomId(puzzleId),
+      enteredSessions: acc.enteredSessions.size,
+      clearedSessions: acc.clearedSessions.size,
+      firstTryClearRate,
+      validAttempts: acc.validAttempts,
+      clears: acc.clears,
+      trueAbandons: acc.trueAbandons,
+      unfinishedDropouts: acc.unfinishedDropouts,
+      totalPlaytimeSec: Number(acc.totalPlaytimeSec.toFixed(1)),
+      playtimeSharePct:
+        totalPuzzlePlaytimeSec > 0
+          ? Number(((acc.totalPlaytimeSec / totalPuzzlePlaytimeSec) * 100).toFixed(1))
+          : 0,
+      cliffMultiplier,
+      clearSec: clearStats,
+      moves: movesStats,
+      undos: undosStats,
+      restarts: restartsStats,
+      firstThinkMed,
+      firstThinkMean,
+      avgThinkMed,
+      avgThinkMean,
+      avgMoves,
+      undoZeroRate,
+      toolMisopsTotal: acc.toolMisopsTotal,
+      cognitivePattern,
+      cognitiveLabel,
+      cognitiveNote,
+      pieces,
+    })
+  }
+
+  return {
+    totalPuzzlePlaytimeSec: Number(totalPuzzlePlaytimeSec.toFixed(1)),
+    baselineFirstThinkMed: medianOf(allFirstThinks) ?? 0,
+    baselineAvgThinkMed: medianOf(allAvgThinks) ?? 0,
+    baselineMovesMed: medianOf(allMoves) ?? 0,
+    puzzles: rawItems,
+  }
+}
