@@ -1,5 +1,6 @@
 import react from "@vitejs/plugin-react"
 import { type Connect, defineConfig, type Plugin, type ProxyOptions } from "vite"
+import { localCollectorLogsPlugin } from "./localCollectorLogsPlugin"
 
 function localApiGate(): Plugin {
   const install = (middlewares: Connect.Server) =>
@@ -50,7 +51,7 @@ function collectorProxy(): ProxyOptions {
 
 // biome-ignore lint/style/noDefaultExport: Vite loads configuration from a default export.
 export default defineConfig({
-  plugins: [localApiGate(), react()],
+  plugins: [localApiGate(), localCollectorLogsPlugin(), react()],
   server: {
     host: "0.0.0.0",
     port: 5000,

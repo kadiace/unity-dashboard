@@ -116,6 +116,7 @@ export const WidgetKindSchema = z.enum([
   "chart-puzzle-moves",
   "chart-puzzle-undos",
   "chart-puzzle-restarts",
+  "chart-reentry-noise",
   "chart-room-heatmap",
   "chart-navigation-flow",
   "chart-slot-errors",

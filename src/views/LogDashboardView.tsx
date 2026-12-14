@@ -24,6 +24,7 @@ import {
   type SessionId,
   type WidgetKind,
 } from "../api/schemas"
+import type { DashboardAnalyticsBundle } from "../dashboard/analyticsBundle"
 import { GridCanvas } from "../dashboard/GridCanvas"
 import {
   DEFAULT_DASHBOARD_LAYOUT,
@@ -240,9 +241,13 @@ export function LogDashboardView({
   const fileInputRef = useRef<HTMLInputElement | null>(null)
   const isUploadedMode = uploadedDataset !== null
   const isMockMode = !isUploadedMode && selectedVersion === MOCK_VERSION_TAG
-  const [fetchedLogs, setFetchedLogs] = useState<readonly LogRecord[]>([])
+  const [localDirData, setLocalDirData] = useState<{
+    versions: readonly string[]
+    sessions: readonly Session[]
+    analytics: DashboardAnalyticsBundle
+  } | null>(null)
 
-  // Distinct build versions from both builds & sessions (+ v0.0.0 mock preview)
+  // Distinct build versions from local logs directory, builds & sessions (+ v0.0.0 mock preview)
   const availableVersions = useMemo(() => {
     if (uploadedDataset) {
       const set = new Set<string>()
@@ -252,12 +257,15 @@ export function LogDashboardView({
       return Array.from(set)
     }
     const set = new Set<string>([MOCK_VERSION_TAG])
+    if (localDirData) {
+      for (const v of localDirData.versions) set.add(v)
+    }
     for (const build of builds) set.add(build.version)
     for (const session of sessions) {
       for (const v of session.versions) set.add(v)
     }
     return Array.from(set)
-  }, [uploadedDataset, builds, sessions])
+  }, [uploadedDataset, localDirData, builds, sessions])
 
   // Build IDs matching the selected version (for sessions without `versions` populated)
   const versionBuildIds = useMemo(() => {
@@ -272,13 +280,14 @@ export function LogDashboardView({
       return uploadedDataset.sessions.filter((s) => s.versions.includes(selectedVersion))
     }
     if (isMockMode) return mockDataset.sessions
+    if (localDirData) return localDirData.sessions
     if (!selectedVersion) return sessions
     return sessions.filter((s) => {
       if (s.versions.includes(selectedVersion)) return true
       if (versionBuildIds && s.build_ids.some((id) => versionBuildIds.has(id))) return true
       return false
     })
-  }, [uploadedDataset, sessions, selectedVersion, versionBuildIds, isMockMode, mockDataset.sessions])
+  }, [uploadedDataset, localDirData, sessions, selectedVersion, versionBuildIds, isMockMode, mockDataset.sessions])
 
   const excludedSet = useMemo(() => new Set(excludedIds), [excludedIds])
 
@@ -292,36 +301,43 @@ export function LogDashboardView({
     [includedSessions],
   )
 
-  // Load real telemetry logs for included sessions when not in v0.0.0 mock preview or uploaded mode
+  // Read pre-aggregated analytics directly from Collector's local log directory (read-only)
   useEffect(() => {
     if (isMockMode || isUploadedMode) {
-      setFetchedLogs([])
-      return
-    }
-    if (includedSessions.length === 0) {
-      setFetchedLogs([])
+      setLocalDirData(null)
       return
     }
     let active = true
-    async function loadLogs() {
-      const targetSessions = includedSessions.slice(0, 20)
-      const pages = await Promise.all(
-        targetSessions.map((session) =>
-          collectorApi
-            .listLogs({ projectId, sessionId: session.session_id, limit: 500 })
-            .then((page) => page.logs)
-            .catch(() => [] as LogRecord[]),
-        ),
-      )
-      if (active) {
-        setFetchedLogs(pages.flat())
+    const controller = new AbortController()
+    const params = new URLSearchParams({ project_id: projectId })
+    if (selectedVersion) params.set("version", selectedVersion)
+    if (excludedIds.length > 0) params.set("exclude", excludedIds.join(","))
+
+    async function loadLocalAnalytics() {
+      try {
+        const res = await fetch(`/local-logs/analytics?${params.toString()}`, {
+          method: "GET",
+          signal: controller.signal,
+        })
+        if (!res.ok) return
+        const payload = (await res.json()) as {
+          versions: readonly string[]
+          sessions: readonly Session[]
+          analytics: DashboardAnalyticsBundle
+        }
+        if (active) {
+          setLocalDirData(payload)
+        }
+      } catch {
+        // Ignore abort / transient read errors
       }
     }
-    void loadLogs()
+    void loadLocalAnalytics()
     return () => {
       active = false
+      controller.abort()
     }
-  }, [projectId, includedSessions, isMockMode, isUploadedMode])
+  }, [projectId, selectedVersion, excludedIds, isMockMode, isUploadedMode])
 
   const activeLogs = useMemo(() => {
     if (uploadedDataset) {
@@ -330,8 +346,11 @@ export function LogDashboardView({
     if (isMockMode) {
       return mockDataset.logs.filter((log) => !excludedSet.has(log.session_id))
     }
-    return fetchedLogs
-  }, [uploadedDataset, includedSessionIdSet, isMockMode, mockDataset.logs, excludedSet, fetchedLogs])
+    return [] as readonly LogRecord[]
+  }, [uploadedDataset, includedSessionIdSet, isMockMode, mockDataset.logs, excludedSet])
+
+  const totalRawLogCount =
+    isUploadedMode || isMockMode ? activeLogs.length : (localDirData?.analytics.totalLogs ?? 0)
 
   function toggleExcludeSession(id: SessionId) {
     setExcludedIds((prev) => (prev.includes(id) ? prev.filter((item) => item !== id) : [...prev, id]))
@@ -364,6 +383,19 @@ export function LogDashboardView({
   }
 
   function handleDownloadRawData() {
+    if (!isUploadedMode && !isMockMode) {
+      if (totalRawLogCount === 0) return
+      const params = new URLSearchParams({ project_id: projectId })
+      if (selectedVersion) params.set("version", selectedVersion)
+      if (excludedIds.length > 0) params.set("exclude", excludedIds.join(","))
+      const link = document.createElement("a")
+      link.href = `/local-logs/download?${params.toString()}`
+      link.download = `${projectId}-${selectedVersion || "all"}-raw.ndjson`
+      document.body.appendChild(link)
+      link.click()
+      link.remove()
+      return
+    }
     if (activeLogs.length === 0) return
     const ndjson = `${activeLogs.map((log) => JSON.stringify(log)).join("\n")}\n`
     const blob = new Blob([ndjson], { type: "application/x-ndjson;charset=utf-8" })
@@ -619,11 +651,11 @@ export function LogDashboardView({
               type="button"
               className="btn"
               onClick={handleDownloadRawData}
-              disabled={activeLogs.length === 0}
-              title={`Download ${activeLogs.length} raw log records as NDJSON`}
+              disabled={totalRawLogCount === 0}
+              title={`Download ${totalRawLogCount} raw log records as NDJSON`}
             >
               <DownloadSimple size={15} />
-              Raw Data ({activeLogs.length})
+              Raw Data ({totalRawLogCount})
             </button>
           </div>
 
@@ -763,6 +795,7 @@ export function LogDashboardView({
           selectedVersion,
           sessions: includedSessions,
           logs: activeLogs,
+          analytics: isUploadedMode || isMockMode ? null : (localDirData?.analytics ?? null),
           excludedCount: versionSessions.length - includedSessions.length,
           onExcludeSession: toggleExcludeSession,
         }}

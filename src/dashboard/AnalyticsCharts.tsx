@@ -16,6 +16,7 @@ import type {
   NavigationFlowMetrics,
   PuzzleBoxPlotItem,
   PuzzleMatrixPoint,
+  ReentryNoiseMetrics,
   RoomHeatmapData,
 } from "./analytics"
 
@@ -1050,6 +1051,119 @@ export function PuzzleBoxPlotsChart({ items }: { items: readonly PuzzleBoxPlotIt
           color="#ef4444"
           formatVal={(v) => `${Number(v.toFixed(1))}`}
         />
+      </div>
+    </div>
+  )
+}
+
+export function ReentryNoiseChart({ metrics }: { metrics: ReentryNoiseMetrics }) {
+  if (metrics.totalStarts === 0) {
+    return (
+      <div className="chart-slot">
+        <span className="chart-slot-title">No puzzle entry data yet</span>
+        <span className="chart-slot-sub">
+          Short accidental re-entries (&le;5s &amp; &le;1 move) are excluded from puzzle metrics and tracked here.
+        </span>
+      </div>
+    )
+  }
+
+  return (
+    <div className="analytics-stack">
+      <div className="analytics-meta-row analytics-meta-between">
+        <div className="analytics-meta-row">
+          <span className="analytics-pill">
+            제외된 노이즈{" "}
+            <strong className="mono">
+              {metrics.totalNoiseAbandons}/{metrics.totalStarts} ({metrics.noiseRate}%)
+            </strong>
+          </span>
+          <span className="analytics-pill">
+            기클리어 재진입{" "}
+            <strong className="mono">
+              {metrics.clearedReentries}회 ({metrics.avgReentriesPerSession}/세션)
+            </strong>
+          </span>
+          <span className="analytics-pill">
+            진짜 포기 / 미완료{" "}
+            <strong className="mono text-danger">
+              {metrics.trueAbandons} / {metrics.unfinishedDropouts}
+            </strong>
+          </span>
+        </div>
+        <div className="chart-legend-inline">
+          <span className="legend-chip legend-chip-amber">기클리어 즉시이탈 (&le;5s·&le;1수)</span>
+          <span className="legend-chip legend-chip-slate">미클리어 오클릭 (&le;5s·&le;1수)</span>
+          <span className="legend-chip legend-chip-danger">진짜 포기 / 미완료</span>
+        </div>
+      </div>
+
+      <div className="reentry-bars">
+        {metrics.rows.map((row) => {
+          const total = Math.max(1, row.totalStarts)
+          const pClearedNoise = (row.shortClearedNoise / total) * 100
+          const pNewNoise = (row.shortNewNoise / total) * 100
+          const pTrueAbandon = ((row.trueAbandons + row.unfinishedDropouts) / total) * 100
+          return (
+            <div key={row.puzzleId} className="reentry-row">
+              <div className="reentry-label mono">
+                <strong>{row.puzzleId}</strong>
+                <span className="reentry-room">{row.roomId}</span>
+              </div>
+              <div className="reentry-track" title={`총 진입 ${row.totalStarts} / 유효 모수 ${row.validAttempts}`}>
+                {pClearedNoise > 0 ? (
+                  <div className="reentry-seg seg-amber" style={{ width: `${pClearedNoise}%` }} />
+                ) : null}
+                {pNewNoise > 0 ? (
+                  <div className="reentry-seg seg-slate" style={{ width: `${pNewNoise}%` }} />
+                ) : null}
+                {pTrueAbandon > 0 ? (
+                  <div className="reentry-seg seg-danger" style={{ width: `${pTrueAbandon}%` }} />
+                ) : null}
+              </div>
+              <div className="reentry-stat mono">
+                <span className={row.noiseRate >= 15 ? "text-warn" : ""}>노이즈 {row.noiseRate}%</span>
+                <span>재진입 {row.clearedReentries}</span>
+                <span className={row.trueAbandons + row.unfinishedDropouts > 0 ? "text-danger" : ""}>
+                  이탈 {row.trueAbandons + row.unfinishedDropouts}
+                </span>
+              </div>
+            </div>
+          )
+        })}
+      </div>
+
+      <div className="analytics-table-wrap">
+        <table className="analytics-table mono">
+          <thead>
+            <tr>
+              <th>퍼즐</th>
+              <th>총 진입</th>
+              <th>유효 모수</th>
+              <th>기클리어 노이즈</th>
+              <th>미클리어 노이즈</th>
+              <th>노이즈율</th>
+              <th>총 재진입</th>
+              <th>진짜 포기</th>
+              <th>미완료</th>
+            </tr>
+          </thead>
+          <tbody>
+            {metrics.rows.map((row) => (
+              <tr key={row.puzzleId}>
+                <td>{row.puzzleId}</td>
+                <td>{row.totalStarts}</td>
+                <td>{row.validAttempts}</td>
+                <td>{row.shortClearedNoise}</td>
+                <td>{row.shortNewNoise}</td>
+                <td className={row.noiseRate >= 15 ? "text-warn" : ""}>{row.noiseRate}%</td>
+                <td>{row.clearedReentries}</td>
+                <td className={row.trueAbandons > 0 ? "text-danger" : ""}>{row.trueAbandons}</td>
+                <td className={row.unfinishedDropouts > 0 ? "text-danger" : ""}>{row.unfinishedDropouts}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
       </div>
     </div>
   )

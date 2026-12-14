@@ -1596,3 +1596,113 @@ body {
 .text-danger {
   color: var(--danger);
 }
+
+.text-warn {
+  color: var(--warn);
+}
+
+.text-ok {
+  color: var(--ok);
+}
+
+.legend-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 11px;
+  color: var(--text-muted);
+}
+
+.legend-chip::before {
+  content: "";
+  width: 9px;
+  height: 9px;
+  border-radius: 3px;
+}
+
+.legend-chip-amber::before {
+  background: #f59e0b;
+}
+
+.legend-chip-slate::before {
+  background: #94a3b8;
+}
+
+.legend-chip-danger::before {
+  background: #ef4444;
+}
+
+.legend-chip-ok::before {
+  background: #22c55e;
+}
+
+.legend-chip-accent::before {
+  background: var(--accent);
+}
+
+.reentry-bars {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.reentry-row {
+  display: grid;
+  grid-template-columns: 120px 1fr 185px;
+  align-items: center;
+  gap: 8px;
+  font-size: 11px;
+}
+
+.reentry-label {
+  display: flex;
+  align-items: baseline;
+  gap: 5px;
+  color: var(--text-primary);
+}
+
+.reentry-room {
+  font-size: 10px;
+  color: var(--text-muted);
+}
+
+.reentry-track {
+  display: flex;
+  height: 10px;
+  border-radius: 999px;
+  background: var(--bg-subtle);
+  overflow: hidden;
+  border: 1px solid var(--border-subtle);
+}
+
+.reentry-seg {
+  height: 100%;
+}
+
+.seg-amber {
+  background: #f59e0b;
+}
+
+.seg-slate {
+  background: #94a3b8;
+}
+
+.seg-danger {
+  background: #ef4444;
+}
+
+.seg-ok {
+  background: #22c55e;
+}
+
+.seg-accent {
+  background: var(--accent);
+}
+
+.reentry-stat {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+  font-size: 10.5px;
+  color: var(--text-muted);
+}

@@ -102,6 +102,89 @@ export interface PuzzleBoxPlotItem {
   restarts: BoxPlotStats | null
 }
 
+export interface ReentryNoiseRow {
+  puzzleId: string
+  roomId: string
+  totalStarts: number
+  validAttempts: number
+  shortClearedNoise: number
+  shortNewNoise: number
+  clearedReentries: number
+  noiseRate: number
+  trueAbandons: number
+  unfinishedDropouts: number
+}
+
+export interface ReentryNoiseMetrics {
+  totalSessions: number
+  totalStarts: number
+  totalValidAttempts: number
+  totalNoiseAbandons: number
+  noiseRate: number
+  shortClearedNoise: number
+  shortNewNoise: number
+  clearedReentries: number
+  avgReentriesPerSession: number
+  trueAbandons: number
+  unfinishedDropouts: number
+  rows: readonly ReentryNoiseRow[]
+}
+
+export interface PuzzleAttemptRecord {
+  sessionId: string
+  puzzleId: string
+  outcome: "clear" | "abandon" | "unfinished"
+  elapsedSec: number
+  moveCount: number
+  undoCount: number
+  restartCount: number
+  avgThinkSec: number
+  wasAlreadyCleared: boolean
+  isShortNoise: boolean
+  firstInputThinkSec: number | null
+  toolMisops: number
+  inputs: readonly LogRecord[]
+}
+
+export const SHORT_NOISE_MAX_SEC = 5
+export const SHORT_NOISE_MAX_MOVES = 1
+
+export const PUZZLE_CATALOG_ORDER: readonly { id: string; roomId: string }[] = [
+  { id: "vs_100", roomId: "DiningRoom" },
+  { id: "vs_101", roomId: "DiningRoom" },
+  { id: "vs_103", roomId: "DiningRoom" },
+  { id: "vs_110", roomId: "Salon" },
+  { id: "vs_106", roomId: "Salon" },
+  { id: "vs_109", roomId: "Salon" },
+  { id: "vs_113", roomId: "Salon" },
+  { id: "vs_116", roomId: "Salon" },
+  { id: "vs_104", roomId: "Gallery" },
+  { id: "vs_108", roomId: "Gallery" },
+  { id: "vs_111", roomId: "Gallery" },
+  { id: "vs_114", roomId: "Gallery" },
+  { id: "vs_112", roomId: "Gallery" },
+]
+
+const PUZZLE_ORDER_INDEX = new Map<string, number>(
+  PUZZLE_CATALOG_ORDER.map((entry, idx) => [entry.id, idx]),
+)
+const PUZZLE_ROOM_MAP = new Map<string, string>(
+  PUZZLE_CATALOG_ORDER.map((entry) => [entry.id, entry.roomId]),
+)
+
+export function getPuzzleRoomId(puzzleId: string): string {
+  return PUZZLE_ROOM_MAP.get(puzzleId) ?? "Unknown"
+}
+
+export function comparePuzzleOrder(a: string, b: string): number {
+  const ia = PUZZLE_ORDER_INDEX.get(a)
+  const ib = PUZZLE_ORDER_INDEX.get(b)
+  if (ia !== undefined && ib !== undefined) return ia - ib
+  if (ia !== undefined) return -1
+  if (ib !== undefined) return 1
+  return a.localeCompare(b)
+}
+
 export const ROOM_ORDER: readonly { id: string; label: string }[] = [
   { id: "Map", label: "Map" },
   { id: "Salon", label: "Salon" },
@@ -171,6 +254,158 @@ function isToolMisopAction(actionType: string): boolean {
     actionType.endsWith("_depleted") ||
     actionType.endsWith("_cancel")
   )
+}
+
+function parseTimestampMs(iso: string): number {
+  const ms = Date.parse(iso)
+  return Number.isFinite(ms) ? ms : 0
+}
+
+export function groupSortedLogsBySession(logs: readonly LogRecord[]): Map<string, LogRecord[]> {
+  const bySession = new Map<string, LogRecord[]>()
+  for (const log of logs) {
+    let list = bySession.get(log.session_id)
+    if (!list) {
+      list = []
+      bySession.set(log.session_id, list)
+    }
+    list.push(log)
+  }
+  for (const list of bySession.values()) {
+    list.sort((a, b) => a.seq - b.seq || a.timestamp_utc.localeCompare(b.timestamp_utc))
+  }
+  return bySession
+}
+
+export function extractPuzzleAttempts(logs: readonly LogRecord[]): readonly PuzzleAttemptRecord[] {
+  const bySession = groupSortedLogsBySession(logs)
+  const attempts: PuzzleAttemptRecord[] = []
+
+  for (const [sessionId, recs] of bySession.entries()) {
+    const clearedSet = new Set<string>()
+    let active: {
+      puzzleId: string
+      startMs: number
+      wasAlreadyCleared: boolean
+      inputs: LogRecord[]
+      firstInputThinkSec: number | null
+      toolMisops: number
+    } | null = null
+
+    const finalizeUnfinished = (endMs: number) => {
+      if (!active) return
+      const elapsedSec = Math.max(0, (endMs - active.startMs) / 1000)
+      let moveCount = 0
+      let undoCount = 0
+      let restartCount = 0
+      let thinkSum = 0
+      let thinkN = 0
+      for (const inp of active.inputs) {
+        const d = asRecord(inp.data_json)
+        if (!d) continue
+        const act = getString(d, "action_type")
+        if (act === "undo") undoCount++
+        else if (act === "restart") restartCount++
+        else if (act === "piece_place" || act === "mirror_place" || act.endsWith("_2nd_piece_click")) {
+          moveCount++
+        }
+        const t = getNumber(d, "think_time_sec", -1)
+        if (t >= 0) {
+          thinkSum += t
+          thinkN++
+        }
+      }
+      const isShortNoise = elapsedSec <= SHORT_NOISE_MAX_SEC && moveCount <= SHORT_NOISE_MAX_MOVES
+      attempts.push({
+        sessionId,
+        puzzleId: active.puzzleId,
+        outcome: "unfinished",
+        elapsedSec,
+        moveCount,
+        undoCount,
+        restartCount,
+        avgThinkSec: thinkN > 0 ? thinkSum / thinkN : 0,
+        wasAlreadyCleared: active.wasAlreadyCleared,
+        isShortNoise,
+        firstInputThinkSec: active.firstInputThinkSec,
+        toolMisops: active.toolMisops,
+        inputs: active.inputs,
+      })
+      active = null
+    }
+
+    for (const log of recs) {
+      const data = asRecord(log.data_json)
+      if (!data) continue
+      const tsMs = parseTimestampMs(log.timestamp_utc)
+
+      if (log.event_name === "puzzle_start") {
+        if (active) finalizeUnfinished(tsMs)
+        const puzzleId = getString(data, "puzzle_id")
+        if (!puzzleId) continue
+        active = {
+          puzzleId,
+          startMs: tsMs,
+          wasAlreadyCleared: clearedSet.has(puzzleId),
+          inputs: [],
+          firstInputThinkSec: null,
+          toolMisops: 0,
+        }
+      } else if (log.event_name === "puzzle_input") {
+        const puzzleId = getString(data, "puzzle_id")
+        if (active && active.puzzleId === puzzleId) {
+          active.inputs.push(log)
+          const act = getString(data, "action_type")
+          if (isToolMisopAction(act)) active.toolMisops++
+          if (active.firstInputThinkSec === null) {
+            const t = getNumber(data, "think_time_sec", -1)
+            if (t >= 0) active.firstInputThinkSec = t
+          }
+        }
+      } else if (log.event_name === "puzzle_clear" || log.event_name === "puzzle_abandon") {
+        const puzzleId = getString(data, "puzzle_id")
+        if (!puzzleId) continue
+        const elapsedSec = getNumber(data, "elapsed_sec")
+        const moveCount = getNumber(data, "move_count")
+        const undoCount = getNumber(data, "undo_count")
+        const restartCount = getNumber(data, "restart_count")
+        const avgThinkSec = getNumber(data, "avg_think_sec")
+        const matched = active && active.puzzleId === puzzleId ? active : null
+        const wasAlreadyCleared = matched ? matched.wasAlreadyCleared : clearedSet.has(puzzleId)
+        const isShortNoise =
+          log.event_name === "puzzle_abandon" &&
+          elapsedSec <= SHORT_NOISE_MAX_SEC &&
+          moveCount <= SHORT_NOISE_MAX_MOVES
+
+        attempts.push({
+          sessionId,
+          puzzleId,
+          outcome: log.event_name === "puzzle_clear" ? "clear" : "abandon",
+          elapsedSec,
+          moveCount,
+          undoCount,
+          restartCount,
+          avgThinkSec,
+          wasAlreadyCleared,
+          isShortNoise,
+          firstInputThinkSec: matched?.firstInputThinkSec ?? null,
+          toolMisops: matched?.toolMisops ?? 0,
+          inputs: matched?.inputs ?? [],
+        })
+        if (log.event_name === "puzzle_clear") {
+          clearedSet.add(puzzleId)
+        }
+        if (matched) active = null
+      }
+    }
+
+    if (active && recs.length > 0) {
+      const lastRec = recs[recs.length - 1]
+      finalizeUnfinished(lastRec ? parseTimestampMs(lastRec.timestamp_utc) : active.startMs)
+    }
+  }
+
+  return attempts
 }
 
 const FUNNEL_STEP_DEFS = [
@@ -248,19 +483,16 @@ export function computePuzzleBoxPlots(logs: readonly LogRecord[]): readonly Puzz
     return acc
   }
 
-  for (const log of logs) {
-    if (log.event_name !== "puzzle_clear" && log.event_name !== "puzzle_abandon") continue
-    const data = asRecord(log.data_json)
-    if (!data) continue
-    const puzzleId = getString(data, "puzzle_id")
-    if (!puzzleId) continue
-    const acc = getAcc(puzzleId)
-    if (log.event_name === "puzzle_clear") {
-      acc.clearSecs.push(getNumber(data, "elapsed_sec"))
+  for (const attempt of extractPuzzleAttempts(logs)) {
+    // Exclude short accidental re-entry / peek noise (<=5s & <=1 move) from puzzle population
+    if (attempt.isShortNoise || attempt.outcome === "unfinished") continue
+    const acc = getAcc(attempt.puzzleId)
+    if (attempt.outcome === "clear") {
+      acc.clearSecs.push(attempt.elapsedSec)
     }
-    acc.moves.push(getNumber(data, "move_count"))
-    acc.undos.push(getNumber(data, "undo_count"))
-    acc.restarts.push(getNumber(data, "restart_count"))
+    acc.moves.push(attempt.moveCount)
+    acc.undos.push(attempt.undoCount)
+    acc.restarts.push(attempt.restartCount)
   }
 
   return Array.from(map.entries())
@@ -271,7 +503,112 @@ export function computePuzzleBoxPlots(logs: readonly LogRecord[]): readonly Puzz
       undos: computeBoxPlotStats(acc.undos),
       restarts: computeBoxPlotStats(acc.restarts),
     }))
-    .sort((a, b) => a.puzzleId.localeCompare(b.puzzleId))
+    .sort((a, b) => comparePuzzleOrder(a.puzzleId, b.puzzleId))
+}
+
+export function computeReentryNoise(logs: readonly LogRecord[]): ReentryNoiseMetrics {
+  const attempts = extractPuzzleAttempts(logs)
+  const sessionsSeen = new Set<string>(logs.map((l) => l.session_id))
+  interface Acc {
+    totalStarts: number
+    validAttempts: number
+    shortClearedNoise: number
+    shortNewNoise: number
+    clearedReentries: number
+    trueAbandons: number
+    unfinishedDropouts: number
+  }
+  const map = new Map<string, Acc>()
+  const getAcc = (id: string): Acc => {
+    let acc = map.get(id)
+    if (!acc) {
+      acc = {
+        totalStarts: 0,
+        validAttempts: 0,
+        shortClearedNoise: 0,
+        shortNewNoise: 0,
+        clearedReentries: 0,
+        trueAbandons: 0,
+        unfinishedDropouts: 0,
+      }
+      map.set(id, acc)
+    }
+    return acc
+  }
+
+  let totalStarts = 0
+  let totalValidAttempts = 0
+  let shortClearedNoise = 0
+  let shortNewNoise = 0
+  let clearedReentries = 0
+  let trueAbandons = 0
+  let unfinishedDropouts = 0
+
+  for (const attempt of attempts) {
+    const acc = getAcc(attempt.puzzleId)
+    acc.totalStarts++
+    totalStarts++
+
+    if (attempt.wasAlreadyCleared) {
+      acc.clearedReentries++
+      clearedReentries++
+    }
+
+    if (attempt.isShortNoise) {
+      if (attempt.wasAlreadyCleared) {
+        acc.shortClearedNoise++
+        shortClearedNoise++
+      } else {
+        acc.shortNewNoise++
+        shortNewNoise++
+      }
+    } else {
+      acc.validAttempts++
+      totalValidAttempts++
+      if (attempt.outcome === "abandon" && !attempt.wasAlreadyCleared) {
+        acc.trueAbandons++
+        trueAbandons++
+      } else if (attempt.outcome === "unfinished") {
+        acc.unfinishedDropouts++
+        unfinishedDropouts++
+      }
+    }
+  }
+
+  const totalNoiseAbandons = shortClearedNoise + shortNewNoise
+  const rows: ReentryNoiseRow[] = Array.from(map.entries())
+    .map(([puzzleId, acc]) => {
+      const noiseCount = acc.shortClearedNoise + acc.shortNewNoise
+      return {
+        puzzleId,
+        roomId: getPuzzleRoomId(puzzleId),
+        totalStarts: acc.totalStarts,
+        validAttempts: acc.validAttempts,
+        shortClearedNoise: acc.shortClearedNoise,
+        shortNewNoise: acc.shortNewNoise,
+        clearedReentries: acc.clearedReentries,
+        noiseRate: acc.totalStarts > 0 ? Math.round((noiseCount / acc.totalStarts) * 100) : 0,
+        trueAbandons: acc.trueAbandons,
+        unfinishedDropouts: acc.unfinishedDropouts,
+      }
+    })
+    .sort((a, b) => comparePuzzleOrder(a.puzzleId, b.puzzleId))
+
+  const sessionCount = sessionsSeen.size
+  return {
+    totalSessions: sessionCount,
+    totalStarts,
+    totalValidAttempts,
+    totalNoiseAbandons,
+    noiseRate: totalStarts > 0 ? Math.round((totalNoiseAbandons / totalStarts) * 100) : 0,
+    shortClearedNoise,
+    shortNewNoise,
+    clearedReentries,
+    avgReentriesPerSession: sessionCount > 0 ? Number((clearedReentries / sessionCount).toFixed(2)) : 0,
+    trueAbandons,
+    unfinishedDropouts,
+    rows,
+  }
 }
 
 export function computeFunnelMetrics(
@@ -366,43 +703,28 @@ export function computePuzzleMatrix(logs: readonly LogRecord[]): readonly Puzzle
     return acc
   }
 
-  for (const log of logs) {
-    if (
-      log.event_name !== "puzzle_start" &&
-      log.event_name !== "puzzle_clear" &&
-      log.event_name !== "puzzle_abandon" &&
-      log.event_name !== "puzzle_input"
-    ) {
-      continue
-    }
-    const data = asRecord(log.data_json)
-    if (!data) continue
-    const puzzleId = getString(data, "puzzle_id")
-    if (!puzzleId) continue
-    const acc = getAcc(puzzleId)
+  // Filter out short noise attempts (<=5s & <=1 move) from the population completely
+  for (const attempt of extractPuzzleAttempts(logs)) {
+    if (attempt.isShortNoise) continue
+    const acc = getAcc(attempt.puzzleId)
+    acc.attempts++
+    acc.toolMisopsTotal += attempt.toolMisops
 
-    if (log.event_name === "puzzle_start") {
-      acc.attempts++
-    } else if (log.event_name === "puzzle_clear") {
+    if (attempt.outcome === "clear") {
       acc.clears++
-      acc.clearSecs.push(getNumber(data, "elapsed_sec"))
-      acc.moveSum += getNumber(data, "move_count")
-      acc.undoSum += getNumber(data, "undo_count")
-      acc.restartSum += getNumber(data, "restart_count")
-      acc.thinkSum += getNumber(data, "avg_think_sec")
+      acc.clearSecs.push(attempt.elapsedSec)
+      acc.moveSum += attempt.moveCount
+      acc.undoSum += attempt.undoCount
+      acc.restartSum += attempt.restartCount
+      acc.thinkSum += attempt.avgThinkSec
       acc.metricCount++
-    } else if (log.event_name === "puzzle_abandon") {
+    } else if (attempt.outcome === "abandon") {
       acc.abandons++
-      acc.moveSum += getNumber(data, "move_count")
-      acc.undoSum += getNumber(data, "undo_count")
-      acc.restartSum += getNumber(data, "restart_count")
-      acc.thinkSum += getNumber(data, "avg_think_sec")
+      acc.moveSum += attempt.moveCount
+      acc.undoSum += attempt.undoCount
+      acc.restartSum += attempt.restartCount
+      acc.thinkSum += attempt.avgThinkSec
       acc.metricCount++
-    } else if (log.event_name === "puzzle_input") {
-      const actionType = getString(data, "action_type")
-      if (isToolMisopAction(actionType)) {
-        acc.toolMisopsTotal++
-      }
     }
   }
 
@@ -432,7 +754,58 @@ export function computePuzzleMatrix(logs: readonly LogRecord[]): readonly Puzzle
         abandonRate: Math.round((acc.abandons / outcomeTotal) * 100),
       }
     })
-    .sort((a, b) => a.puzzleId.localeCompare(b.puzzleId))
+    .sort((a, b) => comparePuzzleOrder(a.puzzleId, b.puzzleId))
+}
+
+const ROOM_SCENE_NAMES = new Set(["DiningRoom", "Salon", "ReceptionRoom", "Gallery"])
+
+function classifyImplicitRoomHit(
+  roomId: string,
+  x: number,
+  y: number,
+  sessionLogs: readonly LogRecord[],
+  index: number,
+): string | null {
+  const current = sessionLogs[index]
+  const t0 = current ? parseTimestampMs(current.timestamp_utc) : 0
+
+  // Look ahead within 1.2s for room-to-room navigation or 2nd-floor door activation
+  for (let j = index + 1; j < Math.min(index + 6, sessionLogs.length); j++) {
+    const next = sessionLogs[j]
+    if (!next) break
+    const dt = parseTimestampMs(next.timestamp_utc) - t0
+    if (dt > 1200) break
+    const nd = asRecord(next.data_json)
+    if (!nd) continue
+
+    if (next.event_name === "scene_transition") {
+      const fromScene = normalizeRoomId(getString(nd, "from_scene"))
+      const toScene = normalizeRoomId(getString(nd, "to_scene"))
+      if (fromScene === roomId && ROOM_SCENE_NAMES.has(toScene) && toScene !== roomId) {
+        return x < 0.5 ? "arrow_left" : "arrow_right"
+      }
+    } else if (next.event_name === "locked_door_click") {
+      if (getString(nd, "door_id") === "gallery_second_floor_door") {
+        return "door_2f"
+      }
+    } else if (next.event_name === "funnel_checkpoint") {
+      if (getString(nd, "checkpoint") === "floor2_unlocked" && roomId === "Gallery") {
+        return "door_2f"
+      }
+    }
+  }
+
+  // Fallback region detection for room movement arrows & Gallery 2nd-floor entry button
+  if ((roomId === "Salon" || roomId === "Gallery") && x <= 0.08 && y >= 0.35 && y <= 0.65) {
+    return "arrow_left"
+  }
+  if ((roomId === "DiningRoom" || roomId === "Salon") && x >= 0.92 && y >= 0.35 && y <= 0.65) {
+    return "arrow_right"
+  }
+  if (roomId === "Gallery" && x >= 0.38 && x <= 0.62 && y >= 0.52 && y <= 0.78) {
+    return "door_2f"
+  }
+  return null
 }
 
 export function computeRoomHeatmaps(logs: readonly LogRecord[]): readonly RoomHeatmapData[] {
@@ -448,57 +821,72 @@ export function computeRoomHeatmaps(logs: readonly LogRecord[]): readonly RoomHe
     targetClicksByRoom.set(room.id, new Map())
   }
 
-  for (const log of logs) {
-    const data = asRecord(log.data_json)
-    if (!data) continue
+  const bySession = groupSortedLogsBySession(logs)
 
-    if (log.event_name === "room_click") {
-      const roomId = normalizeRoomId(getString(data, "room_id", log.scene ?? ""))
-      const list = clicksByRoom.get(roomId)
-      if (!list) continue
-      const x = getNumber(data, "norm_x")
-      const y = getNumber(data, "norm_y")
-      const targetId = getString(data, "target_id", "none")
-      const isHit = getBool(data, "is_hit", targetId !== "none")
-      list.push({ x, y, targetId, isHit })
-      if (isHit) {
-        const tc = targetClicksByRoom.get(roomId)
-        if (tc) tc.set(targetId, (tc.get(targetId) ?? 0) + 1)
+  for (const sessionLogs of bySession.values()) {
+    for (let i = 0; i < sessionLogs.length; i++) {
+      const log = sessionLogs[i]
+      if (!log) continue
+      const data = asRecord(log.data_json)
+      if (!data) continue
+
+      if (log.event_name === "room_click") {
+        const roomId = normalizeRoomId(getString(data, "room_id", log.scene ?? ""))
+        const list = clicksByRoom.get(roomId)
+        if (!list) continue
+        const x = getNumber(data, "norm_x")
+        const y = getNumber(data, "norm_y")
+        let targetId = getString(data, "target_id", "none")
+        let isHit = getBool(data, "is_hit", targetId !== "none")
+
+        if (!isHit) {
+          const implicitHit = classifyImplicitRoomHit(roomId, x, y, sessionLogs, i)
+          if (implicitHit) {
+            isHit = true
+            targetId = implicitHit
+          }
+        }
+
+        list.push({ x, y, targetId, isHit })
+        if (isHit) {
+          const tc = targetClicksByRoom.get(roomId)
+          if (tc) tc.set(targetId, (tc.get(targetId) ?? 0) + 1)
+        }
+      } else if (log.event_name === "map_click") {
+        const list = clicksByRoom.get("Map")
+        if (!list) continue
+        const x = getNumber(data, "norm_x", -1)
+        const y = getNumber(data, "norm_y", -1)
+        const targetType = getString(data, "target_type", "empty")
+        const targetId = getString(data, "target_id", "none")
+        const isHit = targetType === "floor" || targetType === "guide"
+        const displayTarget = targetType === "guide" ? "guide" : targetId
+        if (x >= 0 && y >= 0) {
+          list.push({ x, y, targetId: displayTarget, isHit })
+        }
+        if (isHit) {
+          const tc = targetClicksByRoom.get("Map")
+          if (tc) tc.set(displayTarget, (tc.get(displayTarget) ?? 0) + 1)
+        }
+      } else if (log.event_name === "room_hover") {
+        const roomId = normalizeRoomId(getString(data, "room_id", log.scene ?? ""))
+        const targetId = getString(data, "target_id")
+        const hMap = hoversByRoom.get(roomId)
+        if (hMap && targetId) hMap.set(targetId, (hMap.get(targetId) ?? 0) + 1)
+      } else if (log.event_name === "room_mouse_path") {
+        const roomId = normalizeRoomId(getString(data, "room_id", log.scene ?? ""))
+        const pList = pathsByRoom.get(roomId)
+        const csv = getString(data, "points_csv")
+        if (!pList || !csv) continue
+        const pts: { x: number; y: number }[] = []
+        for (const pair of csv.split(";")) {
+          const [xs, ys] = pair.split(",")
+          const x = Number(xs)
+          const y = Number(ys)
+          if (Number.isFinite(x) && Number.isFinite(y)) pts.push({ x, y })
+        }
+        if (pts.length >= 2) pList.push(pts)
       }
-    } else if (log.event_name === "map_click") {
-      const list = clicksByRoom.get("Map")
-      if (!list) continue
-      const x = getNumber(data, "norm_x", -1)
-      const y = getNumber(data, "norm_y", -1)
-      const targetType = getString(data, "target_type", "empty")
-      const targetId = getString(data, "target_id", "none")
-      const isHit = targetType === "floor" || targetType === "guide"
-      const displayTarget = targetType === "guide" ? "guide" : targetId
-      if (x >= 0 && y >= 0) {
-        list.push({ x, y, targetId: displayTarget, isHit })
-      }
-      if (isHit) {
-        const tc = targetClicksByRoom.get("Map")
-        if (tc) tc.set(displayTarget, (tc.get(displayTarget) ?? 0) + 1)
-      }
-    } else if (log.event_name === "room_hover") {
-      const roomId = normalizeRoomId(getString(data, "room_id", log.scene ?? ""))
-      const targetId = getString(data, "target_id")
-      const hMap = hoversByRoom.get(roomId)
-      if (hMap && targetId) hMap.set(targetId, (hMap.get(targetId) ?? 0) + 1)
-    } else if (log.event_name === "room_mouse_path") {
-      const roomId = normalizeRoomId(getString(data, "room_id", log.scene ?? ""))
-      const pList = pathsByRoom.get(roomId)
-      const csv = getString(data, "points_csv")
-      if (!pList || !csv) continue
-      const pts: { x: number; y: number }[] = []
-      for (const pair of csv.split(";")) {
-        const [xs, ys] = pair.split(",")
-        const x = Number(xs)
-        const y = Number(ys)
-        if (Number.isFinite(x) && Number.isFinite(y)) pts.push({ x, y })
-      }
-      if (pts.length >= 2) pList.push(pts)
     }
   }
 

@@ -1,4 +1,5 @@
 import {
+  ArrowCounterClockwise,
   ChartBar,
   ChartLine,
   ChartPieSlice,
@@ -29,6 +30,7 @@ import {
   PuzzleBoxPlotsChart,
   PuzzleMatrixChart,
   PuzzleSingleBoxPlotChart,
+  ReentryNoiseChart,
   RoomHeatmapChart,
 } from "./AnalyticsCharts"
 import {
@@ -37,14 +39,17 @@ import {
   computeNavigationFlow,
   computePuzzleBoxPlots,
   computePuzzleMatrix,
+  computeReentryNoise,
   computeRoomHeatmaps,
 } from "./analytics"
+import type { DashboardAnalyticsBundle } from "./analyticsBundle"
 
 export interface WidgetContext {
   projectId: ProjectId
   selectedVersion: string
   sessions: readonly Session[]
   logs: readonly LogRecord[]
+  analytics?: DashboardAnalyticsBundle | null
   excludedCount: number
   onExcludeSession: (sessionId: SessionId) => void
 }
@@ -106,6 +111,13 @@ export const WIDGET_CATALOG: readonly WidgetCatalogEntry[] = [
     description: "Per-puzzle restart count distribution box plot",
     defaultW: 6,
     defaultH: 4,
+  },
+  {
+    kind: "chart-reentry-noise",
+    label: "Unnecessary Re-entry & Noise",
+    description: "Short accidental re-entries (<=5s & <=1 move) excluded from puzzle stats vs true abandons",
+    defaultW: 6,
+    defaultH: 5,
   },
   {
     kind: "chart-room-heatmap",
@@ -174,6 +186,8 @@ export function renderWidgetIcon(kind: WidgetKind): ReactNode {
     case "chart-puzzle-undos":
     case "chart-puzzle-restarts":
       return <ChartBar size={15} />
+    case "chart-reentry-noise":
+      return <ArrowCounterClockwise size={15} />
     case "chart-room-heatmap":
       return <Crosshair size={15} />
     case "chart-navigation-flow":
@@ -228,43 +242,67 @@ export function renderWidgetBody(card: DashboardCard, ctx: WidgetContext): React
   }
 
   if (card.kind === "chart-funnel") {
-    return <FunnelChart metrics={computeFunnelMetrics(ctx.logs, ctx.sessions)} />
+    return <FunnelChart metrics={ctx.analytics?.funnel ?? computeFunnelMetrics(ctx.logs, ctx.sessions)} />
   }
 
   if (card.kind === "chart-funnel-boxplot") {
-    return <FunnelBoxPlotChart items={computeFunnelBoxPlots(ctx.logs)} />
+    return <FunnelBoxPlotChart items={ctx.analytics?.funnelBoxPlots ?? computeFunnelBoxPlots(ctx.logs)} />
   }
 
   if (card.kind === "chart-puzzle-matrix") {
-    return <PuzzleMatrixChart points={computePuzzleMatrix(ctx.logs)} />
+    return <PuzzleMatrixChart points={ctx.analytics?.puzzleMatrix ?? computePuzzleMatrix(ctx.logs)} />
   }
 
   if (card.kind === "chart-puzzle-boxplots") {
-    return <PuzzleBoxPlotsChart items={computePuzzleBoxPlots(ctx.logs)} />
+    return <PuzzleBoxPlotsChart items={ctx.analytics?.puzzleBoxPlots ?? computePuzzleBoxPlots(ctx.logs)} />
   }
 
   if (card.kind === "chart-puzzle-clear-time") {
-    return <PuzzleSingleBoxPlotChart items={computePuzzleBoxPlots(ctx.logs)} metric="clearSec" />
+    return (
+      <PuzzleSingleBoxPlotChart
+        items={ctx.analytics?.puzzleBoxPlots ?? computePuzzleBoxPlots(ctx.logs)}
+        metric="clearSec"
+      />
+    )
   }
 
   if (card.kind === "chart-puzzle-moves") {
-    return <PuzzleSingleBoxPlotChart items={computePuzzleBoxPlots(ctx.logs)} metric="moves" />
+    return (
+      <PuzzleSingleBoxPlotChart
+        items={ctx.analytics?.puzzleBoxPlots ?? computePuzzleBoxPlots(ctx.logs)}
+        metric="moves"
+      />
+    )
   }
 
   if (card.kind === "chart-puzzle-undos") {
-    return <PuzzleSingleBoxPlotChart items={computePuzzleBoxPlots(ctx.logs)} metric="undos" />
+    return (
+      <PuzzleSingleBoxPlotChart
+        items={ctx.analytics?.puzzleBoxPlots ?? computePuzzleBoxPlots(ctx.logs)}
+        metric="undos"
+      />
+    )
   }
 
   if (card.kind === "chart-puzzle-restarts") {
-    return <PuzzleSingleBoxPlotChart items={computePuzzleBoxPlots(ctx.logs)} metric="restarts" />
+    return (
+      <PuzzleSingleBoxPlotChart
+        items={ctx.analytics?.puzzleBoxPlots ?? computePuzzleBoxPlots(ctx.logs)}
+        metric="restarts"
+      />
+    )
+  }
+
+  if (card.kind === "chart-reentry-noise") {
+    return <ReentryNoiseChart metrics={ctx.analytics?.reentryNoise ?? computeReentryNoise(ctx.logs)} />
   }
 
   if (card.kind === "chart-room-heatmap") {
-    return <RoomHeatmapChart rooms={computeRoomHeatmaps(ctx.logs)} />
+    return <RoomHeatmapChart rooms={ctx.analytics?.roomHeatmaps ?? computeRoomHeatmaps(ctx.logs)} />
   }
 
   if (card.kind === "chart-navigation-flow") {
-    return <NavigationFlowChart metrics={computeNavigationFlow(ctx.logs)} />
+    return <NavigationFlowChart metrics={ctx.analytics?.navigationFlow ?? computeNavigationFlow(ctx.logs)} />
   }
 
   if (card.kind === "session-list") {
@@ -298,7 +336,15 @@ export function renderWidgetBody(card: DashboardCard, ctx: WidgetContext): React
             <div style={{ display: "flex", gap: 4, flexShrink: 0 }}>
               <a
                 className="btn btn-sm btn-ghost"
-                href={buildSessionExportUrl(ctx.projectId, session.session_id)}
+                href={
+                  ctx.analytics
+                    ? `/local-logs/download?${new URLSearchParams({
+                        project_id: ctx.projectId,
+                        ...(ctx.selectedVersion ? { version: ctx.selectedVersion } : {}),
+                        session_id: session.session_id,
+                      }).toString()}`
+                    : buildSessionExportUrl(ctx.projectId, session.session_id)
+                }
                 download
                 title="Download JSONL"
               >

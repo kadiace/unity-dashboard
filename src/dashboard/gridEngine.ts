@@ -16,7 +16,8 @@ export const DEFAULT_DASHBOARD_LAYOUT: DashboardLayout = {
     { id: "chart-puzzle-restarts", kind: "chart-puzzle-restarts", title: "Puzzle Restarts (Box Plot)", x: 6, y: 10, w: 6, h: 4 },
     { id: "chart-room-heatmap", kind: "chart-room-heatmap", title: "Room Affordance Heatmap", x: 0, y: 14, w: 7, h: 6 },
     { id: "chart-navigation-flow", kind: "chart-navigation-flow", title: "Navigation & Map Flow", x: 7, y: 14, w: 5, h: 5 },
-    { id: "sessions-list", kind: "session-list", title: "Included Sessions", x: 0, y: 20, w: 12, h: 3 },
+    { id: "chart-reentry-noise", kind: "chart-reentry-noise", title: "Unnecessary Re-entry & Noise", x: 0, y: 20, w: 12, h: 5 },
+    { id: "sessions-list", kind: "session-list", title: "Included Sessions", x: 0, y: 25, w: 12, h: 3 },
   ],
 }
 
