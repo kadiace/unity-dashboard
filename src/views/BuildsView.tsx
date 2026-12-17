@@ -359,7 +359,8 @@ export function BuildsView({
               <span>
                 <GitBranch size={13} style={{ verticalAlign: "-2px", marginRight: 4 }} />
                 <span className="mono">
-                  origin/{autoStatus?.branch ?? "master"} ({autoStatus?.tag_prefix ?? "v"}*)
+                  origin/{autoStatus?.branch ?? "master"} (
+                  {autoStatus?.tag_prefix ? `${autoStatus.tag_prefix}X.X.X` : "X.X.X"})
                 </span>
               </span>
               {autoStatus?.latest_remote_commit ? (
@@ -617,7 +618,8 @@ export function BuildsView({
             <span>
               {channelTab === "prod" ? (
                 <>
-                  Push a version tag (e.g. <span className="mono">v0.1.0</span>) to{" "}
+                  Push a version tag (e.g.{" "}
+                  <span className="mono">{autoStatus?.tag_prefix ?? ""}0.1.0</span>) to{" "}
                   <span className="mono">origin/master</span> or click Check &amp; Build.
                 </>
               ) : (
