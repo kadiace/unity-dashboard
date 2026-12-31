@@ -2,6 +2,7 @@ import {
   ArrowClockwise,
   ChartBar,
   Cube,
+  Globe,
   Moon,
   Package,
   Sun,
@@ -10,10 +11,11 @@ import { useEffect, useState } from "react"
 import { collectorApi, getErrorMessage } from "./api/client"
 import { type Build, type Session, TARGET_PROJECT } from "./api/schemas"
 import { BuildsView } from "./views/BuildsView"
+import { L10nWorkspaceView } from "./views/L10nWorkspaceView"
 import { LogDashboardView } from "./views/LogDashboardView"
 
 type Theme = "light" | "dark"
-type Tab = "builds" | "logs"
+type Tab = "builds" | "logs" | "l10n"
 
 const THEME_STORAGE_KEY = "vm-dashboard-theme"
 
@@ -29,6 +31,7 @@ function resolveInitialTheme(): Theme {
 
 function resolveInitialTab(): Tab {
   const path = window.location.pathname.toLowerCase()
+  if (path === "/l10n" || path.startsWith("/l10n/")) return "l10n"
   return path === "/dashboard" || path.startsWith("/dashboard/") ? "logs" : "builds"
 }
 
@@ -37,6 +40,7 @@ function resolveInitialVersion(): string {
 }
 
 function buildUrl(nextTab: Tab, nextVersion: string): string {
+  if (nextTab === "l10n") return "/l10n"
   const targetPath = nextTab === "logs" ? "/dashboard" : "/builds"
   if (nextTab === "logs" && nextVersion) {
     const params = new URLSearchParams()
@@ -102,7 +106,11 @@ export function App() {
     }
     link.href = iconHref
     document.title =
-      tab === "logs" ? "Log Dashboard — They Took Nothing" : "Builds — They Took Nothing"
+      tab === "l10n"
+        ? "Story & L10N — They Took Nothing"
+        : tab === "logs"
+          ? "Log Dashboard — They Took Nothing"
+          : "Builds — They Took Nothing"
   }, [tab])
 
   useEffect(() => {
@@ -176,6 +184,15 @@ export function App() {
               <ChartBar size={15} />
               Log Dashboard
             </button>
+            <button
+              type="button"
+              className="nav-tab"
+              aria-current={tab === "l10n" ? "page" : undefined}
+              onClick={() => navigateTab("l10n")}
+            >
+              <Globe size={15} />
+              Story &amp; L10N
+            </button>
           </nav>
         </div>
 
@@ -202,7 +219,9 @@ export function App() {
       </header>
 
       <main className="main-content">
-        {tab === "builds" ? (
+        {tab === "l10n" ? (
+          <L10nWorkspaceView />
+        ) : tab === "builds" ? (
           <BuildsView
             projectId={TARGET_PROJECT}
             builds={builds}
